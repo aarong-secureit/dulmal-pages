@@ -1,4 +1,5 @@
 [
+ {"id":"4221d513-1784-485d","intro":1,"bg":30,"bgf":"lundi","name":"Kynning","en":"Intro","d":"Þrjár léttar gátur til að byrja","ed":"Three easy puzzles to start with"},
  {"id":"ecf1668a-f6f2-45f1","sk":"jol","ev":"2026-12","name":"Jól","en":"Christmas","d":"Jólasveinar, Grýla og hefðir","ed":"Yule Lads, Grýla and traditions","cal":"Ein jólagáta á hverjum degi í desember. Jólasveinarnir koma frá og með 12. desember.","ecal":"One Christmas quote for each day of December. The Yule Lads arrive from the 12th.","bg":30},
  {"id":"3c8043f1-1684-49ad","sk":"mal","name":"Málshættir","en":"Proverbs","d":"Gamlir íslenskir málshættir","ed":"Old Icelandic proverbs","bg":30},
  {"id":"733881fc-b4e1-432d","sk":"ord","name":"Daglegt mál","en":"Everyday Icelandic","d":"Setningar og orðatiltæki","ed":"Phrases and idioms","bg":30},

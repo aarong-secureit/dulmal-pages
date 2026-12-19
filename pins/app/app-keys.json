@@ -1,6 +1,6 @@
 {
  "roots": {
-  "r1": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7FODi3mpQaYrNs8aO0sGld2IkGTKA3FtabMfpBVdmW9Nv9f5cMhvSD4lWy5K3p0RXzTNG3MA7t6vJoxUx1EBFA=="
+  "r2": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBAlWJPHu/Ri4ABbdxo+28C1SegGPBwPFlxCdx8euMcu"
  },
  "genesis": {
   "epoch": 1,

@@ -1,29 +1,29 @@
-"""Shared rules for content packs and keys: strict validation, hashing, ECDSA P-256 signing and checking.
+r"""Shared rules for content packs and keys: strict validation, hashing, signing and checking (content keys: ECDSA
+P-256; root keys: SSH Ed25519, signatures in ssh-keygen's SSHSIG form).
 
-The app (src/packs.js; before the Vite split the "content packs" part of index.html) applies the same rules again
-when it downloads; these are the build-side copy, so a bad pack or list is caught before it is signed or published.
-Keep the two in step: README.md "Client rules" is the contract.
+The app (src/packs.js and src/verify.js) applies the same rules again when it downloads; these are the build-side copy, so a bad pack or list is caught before it is signed or published.
+Keep the two in step: README.md "Client rules" is the contract. Patterns end in \Z, not $ (Python's $ also matches
+before a final newline, JavaScript's does not), and text lengths count UTF-16 units like JavaScript's .length (jslen).
 
-Signing uses the openssl command line (no Python packages needed, runs under python3 -I).
+Signing uses the openssl and ssh-keygen command lines (no Python packages needed, runs under python3 -I).
 """
-import base64, binascii, calendar, hashlib, json, re, subprocess, tempfile, uuid
+import base64, binascii, calendar, getpass, hashlib, json, os, re, subprocess, tempfile, uuid
 from pathlib import Path
 
 import paths as P
 
-CID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}$")
-QID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-TS = re.compile(r"^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ$")   # UTC, second precision; compared as strings
-RUV_COL = "4ee7a916-4023-4220"   # the RÚV news feed: never part of a pack
-EV = re.compile(r"^20\d\d-(0[1-9]|1[0-2])$")
+CID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}\Z")
+QID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+TS = re.compile(r"^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")   # UTC, second precision; compared as strings
+EV = re.compile(r"^20\d\d-(0[1-9]|1[0-2])\Z")
 # Puzzle text: Icelandic and plain Latin letters, digits, spaces and ordinary punctuation only
 LETTERS = "A-Za-zÁÐÉÍÓÚÝÞÆÖáðéíóúýþæö"
-TXT = re.compile(rf"^[{LETTERS}0-9 .,;:!?\-–—()„“”\"'’…]+$")
-PLAIN = re.compile(r"^[^\x00-\x1f\x7f<>]*$")      # other text: no control characters, no angle brackets
-HEX64 = re.compile(r"^[0-9a-f]{64}$")
-B64 = re.compile(r"^[A-Za-z0-9+/]*={0,2}$")
-SIGNER_KID = re.compile(r"^k[0-9]{1,6}$")          # content keys: k1, k2, ...
-ROOT_KID = re.compile(r"^r[0-9]{1,6}$")            # root keys: r1, r2, ...
+TXT = re.compile(rf"^[{LETTERS}0-9 .,;:!?\-–—()„“”\"'’…]+\Z")
+PLAIN = re.compile(r"^[^\x00-\x1f\x7f<>]*\Z")      # other text: no control characters, no angle brackets
+HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
+B64 = re.compile(r"^[A-Za-z0-9+/]*={0,2}\Z")
+SIGNER_KID = re.compile(r"^k[0-9]{1,6}\Z")          # content keys: k1, k2, ...
+ROOT_KID = re.compile(r"^r[0-9]{1,6}\Z")            # root keys: r1, r2, ...
 
 MAX_PACK_JSON = 256 * 1024
 MAX_MP3 = 400 * 1024
@@ -79,20 +79,13 @@ def _ids_in(v):
 
 
 def base_ids():
-    """Collection and puzzle ids built into the app, from src/content/*.json (the RÚV feed excluded).
-    Until the Vite split lands those files do not exist; then build/ids.json, the same ids as JSON, is used."""
-    if P.BASE_COLS.exists() and P.BASE_Q.exists():
-        cols = _ids_in(json.loads(P.BASE_COLS.read_text(encoding="utf-8")))
-        q = _ids_in(json.loads(P.BASE_Q.read_text(encoding="utf-8")))
-    elif P.IDS_FALLBACK.exists():
-        ids = json.loads(P.IDS_FALLBACK.read_text(encoding="utf-8"))
-        cols, q = set(ids["cols"].values()), set(ids["q"].values())
-        print(f"note: {P.BASE_COLS.relative_to(P.ROOT)} not found, built-in ids read from "
-              f"{P.IDS_FALLBACK.relative_to(P.ROOT)}")
-    else:
+    """Collection and puzzle ids built into the app, from src/content/*.json."""
+    if not (P.BASE_COLS.exists() and P.BASE_Q.exists()):
         raise PackError(f"no built-in content ids: {P.BASE_COLS} and {P.BASE_Q} are missing")
-    cols = {c for c in cols if CID.match(c) and c != RUV_COL}
-    q = {x for x in q if QID.match(x) and not x.startswith(RUV_COL + "-")}
+    cols = _ids_in(json.loads(P.BASE_COLS.read_text(encoding="utf-8")))
+    q = _ids_in(json.loads(P.BASE_Q.read_text(encoding="utf-8")))
+    cols = {c for c in cols if CID.match(c)}
+    q = {x for x in q if QID.match(x)}
     if not cols:
         raise PackError("no built-in collections found")
     return cols, q
@@ -117,7 +110,7 @@ def _fields(obj, req, opt, where, limits=None):
         if type(v) is not t:
             raise PackError(f"{where}.{k}: must be {t.__name__}")
         if t is str:
-            if k in limits and not (0 < len(v) <= limits[k]):
+            if k in limits and not (0 < jslen(v) <= limits[k]):
                 raise PackError(f"{where}.{k}: length 1..{limits[k]}")
             if not PLAIN.match(v):
                 raise PackError(f"{where}.{k}: forbidden characters")
@@ -135,7 +128,7 @@ def validate_pack(p, base_cols, base_q, warn=True):
     cols = {}
     for i, c in enumerate(p["cols"]):
         _fields(c, COL_REQ, COL_OPT, f"cols[{i}]")
-        if not CID.match(c["id"]) or c["id"] in cols or c["id"] == RUV_COL:
+        if not CID.match(c["id"]) or c["id"] in cols:
             raise PackError(f"cols[{i}].id")
         if "ev" in c and (not EV.match(c["ev"]) or c["beta"]):
             raise PackError(f"cols[{i}].ev")
@@ -151,7 +144,7 @@ def validate_pack(p, base_cols, base_q, warn=True):
             raise PackError(f"q[{i}].t: letters and ordinary punctuation only")
         if not QID.match(q["id"]) or q["id"] in seen:   # an id already in the game replaces that puzzle (newest wins)
             raise PackError(f"q[{i}].id: bad or duplicate")
-        if q["c"] == RUV_COL or not CID.match(q["c"]):
+        if not CID.match(q["c"]):
             raise PackError(f"q[{i}].c")
         if q["c"] not in cols and warn:
             # The game still takes it if that collection is already there, and skips it if not; warn the author
@@ -167,6 +160,27 @@ def validate_pack(p, base_cols, base_q, warn=True):
             if n != calendar.monthrange(y, m)[1]:
                 raise PackError(f"event {c['ev']} needs one puzzle per day")
     return p
+
+
+def jslen(s):
+    """Length as JavaScript counts it (UTF-16 code units): a character outside the BMP, such as an emoji, is 2."""
+    return len(s.encode("utf-16-le")) // 2
+
+
+def strip_id3(b):
+    """MP3 bytes without ID3v2 tags at the start or an ID3v1 tag at the end. Tags can carry names, comments and
+    pictures from whoever made the file; a pack ships only the audio frames."""
+    while b[:3] == b"ID3" and len(b) >= 10:
+        sz = b[6:10]
+        if any(x & 0x80 for x in sz):
+            raise PackError("mp3: broken ID3 header")
+        n = 10 + (sz[0] << 21 | sz[1] << 14 | sz[2] << 7 | sz[3]) + (10 if b[5] & 0x10 else 0)   # 0x10: footer
+        if n > len(b):
+            raise PackError("mp3: ID3 tag longer than the file")
+        b = b[n:]
+    if len(b) >= 128 and b[-128:-125] == b"TAG":
+        b = b[:-128]
+    return b
 
 
 def check_mp3(b):
@@ -298,21 +312,106 @@ def signer_key(kid):
 
 
 def root_key(kid):
+    """An offline OpenSSH private key file for root kid, if one is kept here (the self-test does). Normally there is
+    none and the root key lives in an SSH agent (a password manager's, such as Bitwarden's)."""
     if not ROOT_KID.match(kid):
         raise PackError(f"root kid must look like r1, r2: {kid}")
-    return P.KEYS / f"root-{kid}.pem"
+    return P.KEYS / f"root-{kid}"
 
 
-def gen_key(path: Path):
-    """New P-256 private key, mode 600, in a git-ignored folder. Refuses to overwrite."""
-    if path.exists():
-        raise PackError(f"{path.name} already exists: never overwrite a key")
-    path.parent.mkdir(mode=0o700, exist_ok=True)
-    gi = path.parent / ".gitignore"
+# Private keys are kept encrypted (PKCS#8, AES-256, passphrase). The passphrase is asked once per run and key file,
+# or read from DULMAL_KEY_PASS (for scripts and the self-test); it reaches openssl through its environment, never its
+# command line. Older keys without a passphrase still work: keys.py protect encrypts one in place.
+_PASS = {}
+_PASS_ENV = "DULMAL_OPENSSL_PASS"
+MIN_PASS = 12
+
+
+def is_encrypted(key: Path):
+    return Path(key).read_bytes()[:40].startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+
+
+def _ask_pass(key: Path, new=False):
+    if os.environ.get("DULMAL_KEY_PASS"):
+        return os.environ["DULMAL_KEY_PASS"]
+    k = str(Path(key).resolve())
+    if k in _PASS:
+        return _PASS[k]
+    if new:
+        pw = getpass.getpass(f"New passphrase for {Path(key).name} (at least {MIN_PASS} characters): ")
+        if len(pw) < MIN_PASS:
+            raise PackError(f"passphrase shorter than {MIN_PASS} characters")
+        if getpass.getpass("Again: ") != pw:
+            raise PackError("the passphrases differ")
+    else:
+        pw = getpass.getpass(f"Passphrase for {Path(key).name}: ")
+    _PASS[k] = pw
+    return pw
+
+
+def _openssl(args, key=None, new_pass=None, **kw):
+    """Run openssl; with key (an encrypted private key it reads) or new_pass (a key file it writes encrypted), the
+    passphrase goes in through the environment."""
+    env = {k: v for k, v in os.environ.items() if k not in (_PASS_ENV, "DULMAL_KEY_PASS")}
+    if key is not None and is_encrypted(key):
+        env[_PASS_ENV] = _ask_pass(key)
+        args = args[:2] + ["-passin", f"env:{_PASS_ENV}"] + args[2:]      # options before any file name
+    if new_pass is not None:
+        env[_PASS_ENV] = new_pass
+        args = args[:2] + ["-aes-256-cbc", "-pass" if args[1] == "genpkey" else "-passout", f"env:{_PASS_ENV}"] + args[2:]
+    # stdin closed: openssl must never fall back to asking on the terminal (the passphrase comes only from above)
+    r = subprocess.run(args, env=env, capture_output=True, stdin=subprocess.DEVNULL, **kw)
+    if r.returncode:
+        enc = "encrypted" if key is not None and is_encrypted(key) else "not encrypted"
+        raise PackError(f"openssl {args[1]} failed (key {enc}; wrong passphrase?): "
+                        f"{r.stderr.decode(errors='replace').strip()[:1000]}")
+    return r.stdout
+
+
+def _key_dir(d: Path):
+    d.mkdir(mode=0o700, exist_ok=True)
+    d.chmod(0o700)                 # also a folder that was there before
+    gi = d / ".gitignore"
     if not gi.exists():
         gi.write_text("*\n")
-    subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(path)], check=True)
+
+
+def gen_key(path: Path, encrypt=True):
+    """New P-256 private key, mode 600, in a git-ignored folder, encrypted with a passphrase unless encrypt=False.
+    Refuses to overwrite. The file is created under umask 077, so it is never readable by others, not even briefly."""
+    path = Path(path)
+    if path.exists():
+        raise PackError(f"{path.name} already exists: never overwrite a key")
+    _key_dir(path.parent)
+    old = os.umask(0o077)
+    try:
+        base = ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(path)]
+        _openssl(base, new_pass=_ask_pass(path, new=True) if encrypt else None)
+    finally:
+        os.umask(old)
     path.chmod(0o600)
+    return path
+
+
+def protect_key(path: Path):
+    """Encrypt an existing unencrypted private key in place (same key, same public half)."""
+    path = Path(path)
+    if not path.exists():
+        raise PackError(f"{path} not found")
+    if is_encrypted(path):
+        raise PackError(f"{path.name} is already encrypted")
+    pub = spki_b64(path)
+    tmp = path.with_name(path.name + ".new")
+    old = os.umask(0o077)
+    try:
+        _openssl(["openssl", "pkey", "-in", str(path), "-out", str(tmp)], new_pass=_ask_pass(path, new=True))
+    finally:
+        os.umask(old)
+    tmp.chmod(0o600)
+    if spki_b64(tmp) != pub:
+        tmp.unlink()
+        raise PackError("the encrypted copy does not match: nothing changed")
+    os.replace(tmp, path)
     return path
 
 
@@ -320,9 +419,7 @@ def spki_b64(key: Path):
     """Public key (SubjectPublicKeyInfo DER, base64) of a private key file: what WebCrypto imports as 'spki'."""
     if not key.exists():
         raise PackError(f"private key {key} not found")
-    der = subprocess.run(["openssl", "ec", "-in", str(key), "-pubout", "-outform", "DER"],
-                         check=True, capture_output=True).stdout
-    return b64(der)
+    return b64(_openssl(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"], key=key))
 
 
 def _der_to_raw(der):
@@ -354,8 +451,7 @@ def sign(payload: bytes, key: Path) -> bytes:
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "p"
         f.write_bytes(payload)
-        der = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key), str(f)],
-                             check=True, capture_output=True).stdout
+        der = _openssl(["openssl", "dgst", "-sha256", "-sign", str(key), str(f)], key=key)
     return _der_to_raw(der)
 
 
@@ -393,6 +489,139 @@ def is_p256_spki(spki: str) -> bool:
     return r.returncode == 0
 
 
+# ---------------------------------------------------------------- root keys: SSH Ed25519, SSHSIG
+
+# Root keys are "ssh-ed25519 <base64>" public lines (no comment). A root signs a chain entry with
+#   ssh-keygen -Y sign -n dulmal-root -f <key> <payload file>
+# which gives an SSHSIG blob (PROTOCOL.sshsig): "SSHSIG", version 1, the public key, the namespace, "" reserved,
+# the hash ("sha512") and the signature; the key signs "SSHSIG" + string(namespace) + string("") + string("sha512")
+# + string(sha512(payload)). A chain entry's root sig is that blob in base64 (the armour's body). The namespace keeps
+# these signatures apart from any other use of the same key (git commits sign with "git").
+ROOT_NS = b"dulmal-root"
+ROOT_LINE = re.compile(r"^ssh-ed25519 [A-Za-z0-9+/]+={0,2}\Z")
+MAX_ROOT_SIG = 1024
+_ED_SPKI = bytes.fromhex("302a300506032b6570032100")
+
+
+class _Rd:
+    """SSH wire format reader: uint32 big-endian lengths, strict bounds."""
+    def __init__(self, b):
+        self.b, self.i = b, 0
+
+    def raw(self, n):
+        if n > len(self.b) - self.i:
+            raise PackError("ssh: truncated")
+        v = self.b[self.i:self.i + n]
+        self.i += n
+        return v
+
+    def u32(self):
+        return int.from_bytes(self.raw(4), "big")
+
+    def str(self):
+        return self.raw(self.u32())
+
+    def end(self):
+        return self.i == len(self.b)
+
+
+def _sshstr(b):
+    return len(b).to_bytes(4, "big") + b
+
+
+def ssh_root(line):
+    """"ssh-ed25519 <base64>" -> (wire blob, 32-byte public key). Raises PackError."""
+    if not isinstance(line, str) or not ROOT_LINE.match(line):
+        raise PackError("root key: a line \"ssh-ed25519 <base64>\" without a comment")
+    blob = b64d(line.split(" ")[1])
+    r = _Rd(blob)
+    if r.str() != b"ssh-ed25519":
+        raise PackError("root key: not ssh-ed25519")
+    k = r.str()
+    if len(k) != 32 or not r.end():
+        raise PackError("root key: bad ssh-ed25519 blob")
+    return blob, k
+
+
+def is_root_line(line):
+    try:
+        ssh_root(line)
+        return True
+    except PackError:
+        return False
+
+
+def root_signed_data(payload: bytes) -> bytes:
+    """What the root key's Ed25519 signature covers for payload (SSHSIG, namespace dulmal-root, sha512)."""
+    return (b"SSHSIG" + _sshstr(ROOT_NS) + _sshstr(b"") + _sshstr(b"sha512")
+            + _sshstr(hashlib.sha512(payload).digest()))
+
+
+def root_verify(payload: bytes, sig: bytes, line: str) -> bool:
+    """Check an SSHSIG blob over payload against root line, as the app does: exact key, namespace dulmal-root,
+    sha512, ssh-ed25519, nothing extra. The Ed25519 check is openssl's (RFC 8032, strict)."""
+    try:
+        blob, k = ssh_root(line)
+        if len(sig) > MAX_ROOT_SIG:
+            return False
+        r = _Rd(sig)
+        if (r.raw(6) != b"SSHSIG" or r.u32() != 1 or r.str() != blob or r.str() != ROOT_NS or r.str() != b""
+                or r.str() != b"sha512"):
+            return False
+        s = _Rd(r.str())
+        if not r.end() or s.str() != b"ssh-ed25519":
+            return False
+        ed = s.str()
+        if len(ed) != 64 or not s.end():
+            return False
+    except PackError:
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        (d / "m").write_bytes(root_signed_data(payload))
+        (d / "s").write_bytes(ed)
+        (d / "k").write_bytes(_ED_SPKI + k)
+        r = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(d / "k"),
+                            "-rawin", "-in", str(d / "m"), "-sigfile", str(d / "s")],
+                           capture_output=True, stdin=subprocess.DEVNULL)
+        return r.returncode == 0
+
+
+def _unarmor(text):
+    lines = text.strip().splitlines()
+    if len(lines) < 3 or lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----":
+        raise PackError("ssh-keygen gave no SSH signature")
+    return b64d("".join(lines[1:-1]))
+
+
+def root_sign(payload: bytes, line: str, key: Path = None) -> bytes:
+    """SSHSIG over payload by root line. key: an OpenSSH private key file; without one, ssh-keygen asks the SSH agent
+    (SSH_AUTH_SOCK) for the key whose public half is line, and the agent (Bitwarden) asks you to approve. The result
+    is checked against line before it is returned."""
+    ssh_root(line)
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        f = d / "payload"
+        f.write_bytes(payload)
+        if key is None:
+            if not os.environ.get("SSH_AUTH_SOCK"):
+                raise PackError("no SSH agent (SSH_AUTH_SOCK is not set): unlock Bitwarden with its SSH agent on, "
+                                "or pass --root-key rN=PATH")
+            key = d / "root.pub"
+            key.write_text(line + "\n")
+            print("signing with the root key in your SSH agent: approve it there (namespace dulmal-root)")
+        elif not Path(key).exists():
+            raise PackError(f"root key file {key} not found")
+        r = subprocess.run(["ssh-keygen", "-Y", "sign", "-n", ROOT_NS.decode(), "-f", str(key), str(f)],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if r.returncode:
+            raise PackError(f"ssh-keygen -Y sign failed: {(r.stderr or r.stdout).strip()[-300:]}")
+        sig = _unarmor((d / "payload.sig").read_text())
+    if not root_verify(payload, sig, line):
+        raise PackError("the root signature does not verify with the app's root key (wrong key?)")
+    return sig
+
+
 # ---------------------------------------------------------------- key chain
 
 def read_json(path: Path):
@@ -401,15 +630,17 @@ def read_json(path: Path):
 
 def load_app_keys():
     """What the app is built with (maintainer/app-keys.json mirrors it):
-    {"roots": {rN: spki}, "genesis": {"epoch": e, "seq": n, "rseq": r, "keys": [{"kid": kN, "pub": spki}]}}
+    {"roots": {rN: "ssh-ed25519 <base64>"}, "genesis": {"epoch": e, "seq": n, "rseq": r, "keys": [{"kid": kN, "pub": spki}]}}
     rseq is the seq of the last root set the genesis already includes (0 if none).
     A release that raises epoch makes every device drop what it learnt and start from that genesis."""
     if not P.APPKEYS.exists():
         raise PackError(f"{P.APPKEYS} missing")
     a = read_json(P.APPKEYS)
     _fields(a, {"roots": dict, "genesis": dict}, {}, "app-keys.json")
-    if not all(ROOT_KID.match(k) and isinstance(v, str) and is_p256_spki(v) for k, v in a["roots"].items()):
-        raise PackError("app-keys.json roots: {rN: P-256 spki}")
+    if not a["roots"] or not all(ROOT_KID.match(k) and is_root_line(v) for k, v in a["roots"].items()):
+        raise PackError('app-keys.json roots: {rN: "ssh-ed25519 <base64>"}')
+    if len(set(a["roots"].values())) != len(a["roots"]):
+        raise PackError("app-keys.json roots: each key once")
     g = a["genesis"]
     _fields(g, {"epoch": int, "seq": int, "rseq": int, "keys": list}, {}, "genesis")
     check_keyset(g["keys"], "genesis.keys")
@@ -464,8 +695,8 @@ def open_entry(e):
         if not (SIGNER_KID.match(s["kid"]) or ROOT_KID.match(s["kid"])) or s["kid"] in seen:
             raise PackError(f"sigs[{i}].kid")
         sig = b64d(s["sig"])
-        if len(sig) != 64:
-            raise PackError(f"sigs[{i}].sig: 64 bytes")
+        if len(sig) != 64 if SIGNER_KID.match(s["kid"]) else not 0 < len(sig) <= MAX_ROOT_SIG:
+            raise PackError(f"sigs[{i}].sig: 64 bytes (kN), an SSHSIG blob up to {MAX_ROOT_SIG} bytes (rN)")
         seen.add(s["kid"])
         sigs.append((s["kid"], sig))
     pay = b64d(e["payload"])

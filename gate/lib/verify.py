@@ -94,7 +94,7 @@ def pack_fingerprint(p):
 
 
 class Client:
-    """State a device keeps (README "Client rules"). app: {"roots": {rN: spki}, "genesis": {"seq", "keys"}}."""
+    """State a device keeps (README "Client rules"). app: {"roots": {rN: "ssh-ed25519 …"}, "genesis": {"seq", "keys"}}."""
 
     def __init__(self, app):
         self.roots = dict(app["roots"])
@@ -102,6 +102,8 @@ class Client:
         self.rseq = app["genesis"]["rseq"]   # seq of the last root set applied
         self.keys = [dict(k) for k in app["genesis"]["keys"]]   # age order, oldest first
         self.useq = 0                 # updates.json seq floor
+        self.upay = None              # payload of the list at that seq: another list with the same seq is refused
+        self.since = ""               # issued time of the last root set: a list issued before it is refused
         self.manifest = None
         self.recheck = False          # set after a root reset: prune installed packs at the next good updates.json
         self.installed = {}           # pack id -> fingerprint (id, v, ts, file hashes)
@@ -114,13 +116,14 @@ class Client:
         if _epoch(m["issued"]) > _epoch(now) + SKEW:
             raise L.PackError(f"seq {m['seq']}: issued in the future")
         cur = {k["kid"]: k["pub"] for k in self.keys}
-        by_root = any(k in self.roots and L.verify(pay, s, self.roots[k]) for k, s in sigs)
+        by_root = any(k in self.roots and L.root_verify(pay, s, self.roots[k]) for k, s in sigs)
         if m["op"] == "set":
             if not by_root:
                 raise L.PackError(f"seq {m['seq']}: set without a valid root signature")
             self.keys = [dict(k) for k in m["keys"]]
             self.rseq = m["seq"]
-            self.useq, self.manifest, self.recheck = 0, None, True
+            self.useq, self.upay, self.manifest, self.recheck = 0, None, None, True
+            self.since = m["issued"]
         else:
             by_key = any(k in cur and L.verify(pay, s, cur[k]) for k, s in sigs)
             if not (by_key or by_root):
@@ -178,9 +181,13 @@ class Client:
         m = check_manifest(json.loads(pay.decode("utf-8")))
         if m["seq"] < self.useq:
             raise L.PackError(f"updates: seq {m['seq']} is lower than {self.useq} (rollback)")
+        if m["seq"] == self.useq and self.upay is not None and env["payload"] != self.upay:
+            raise L.PackError(f"updates: another list with the same seq {m['seq']}")
+        if self.since and m["issued"] < self.since:
+            raise L.PackError(f"updates: issued {m['issued']}, before the root set of {self.since} (replay)")
         if _epoch(m["issued"]) > _epoch(now) + SKEW:
             raise L.PackError("updates: issued in the future")
-        self.useq, self.manifest = m["seq"], m
+        self.useq, self.upay, self.manifest = m["seq"], env["payload"], m
         if self.recheck:
             keep = {pack_fingerprint(p) for p in m["packs"]}
             self.installed = {i: f for i, f in self.installed.items() if f in keep}
@@ -202,8 +209,10 @@ def main():
         if ref.exists():
             import re
             js = ref.read_text(encoding="utf-8")
-            miss = [k["kid"] for k in app["genesis"]["keys"] if k["pub"] not in js] + [
-                r for r, v in app["roots"].items() if v not in js]
+            miss = [k["kid"] for k in app["genesis"]["keys"] if k["pub"] not in js]
+            rs = re.search(r"const ROOTS=\{([^}]*)\}", js)
+            if not rs or dict(re.findall(r"(r\d+):'([^']*)'", rs.group(1))) != app["roots"]:
+                miss.append("ROOTS")
             ep = re.search(r"GENESIS=\{epoch:(\d+),seq:(\d+),rseq:(\d+)", js)
             g = app["genesis"]
             if miss or not ep or tuple(map(int, ep.groups())) != (g["epoch"], g["seq"], g["rseq"]):

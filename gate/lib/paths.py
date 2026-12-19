@@ -14,7 +14,6 @@ ROOT = Path(os.environ.get("DULMAL_ROOT") or HERE.parent).resolve()     # the du
 CONTENT_SRC = ROOT / "src" / "content"
 BASE_COLS = CONTENT_SRC / "collections.json"
 BASE_Q = CONTENT_SRC / "puzzles.json"
-IDS_FALLBACK = ROOT / "build" / "ids.json"          # only until the split lands: the built-in ids as JSON
 
 # published content (served beside the app)
 PUB = ROOT / "public" / "content"

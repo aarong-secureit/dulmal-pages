@@ -31,20 +31,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Clone the content release branch (read-only deploy key)
+      # First only the release branch's newest commit (git ls-remote): when it is the one the live site already runs
+      # (its release.json), nothing is cloned and the run ends. Otherwise the branch is cloned for the gate.
+      - name: Clone the content release branch if it moved (read-only deploy key)
+        id: new
         env:
           KEY: ${{ secrets.CONTENT_DEPLOY_KEY }}
           REPO: ${{ vars.CONTENT_REPO }}
+          SITE_URL: ${{ vars.SITE_URL }}
+          FIRST: ${{ inputs.first && 'yes' || '' }}
         run: |
           set -euo pipefail
           [[ "$REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "vars.CONTENT_REPO must be owner/name"; exit 2; }
           install -m 700 -d ~/.ssh
           printf '%s\n' "$KEY" > ~/.ssh/content_key && chmod 600 ~/.ssh/content_key
+          trap 'rm -f ~/.ssh/content_key' EXIT
           export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/content_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$PWD/pins/known_hosts -o StrictHostKeyChecking=yes"
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git clone --quiet --no-checkout --branch release "git@github.com:$REPO.git" content
-          rm -f ~/.ssh/content_key
+          export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+          tip="$(git ls-remote "git@github.com:$REPO.git" refs/heads/release | cut -f1)"
+          live="$(curl -sS --max-time 20 "${SITE_URL%/}/release.json?gate=$RANDOM$RANDOM" \
+            | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)"
+          if [[ -z "$FIRST" && "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$live" ]]; then
+            echo "nothing new: release is at ${tip:0:7}, which is live"
+            echo "changed=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git clone --quiet --no-checkout --branch release "git@github.com:$REPO.git" content
+          echo "changed=yes" >> "$GITHUB_OUTPUT"
       - name: Gate
         id: gate
+        if: steps.new.outputs.changed == 'yes'
         env:
           SITE_URL: ${{ vars.SITE_URL }}
           FIRST: ${{ inputs.first && '--first' || '' }}
