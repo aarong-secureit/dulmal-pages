@@ -1,0 +1,4 @@
+# Pull-request merge commits GitHub signs itself (web-flow key, github-web-flow.asc): GitHub records whoever
+# clicked "Merge" as the commit's author. Only real merge commits count (two parents, "Merge pull request #...").
+# role e-mail   (role: release or author; the e-mail GitHub writes as the merge commit's author)
+release aaron@secureit.is

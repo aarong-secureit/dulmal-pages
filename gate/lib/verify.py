@@ -1,0 +1,230 @@
+"""Check what is about to be published exactly as the app will: the key chain keys.json from the app's built-in
+keys, updates.json with the resulting key set, then every listed pack file (size, SHA-256, pack.json, MP3 header).
+
+  python3 -I verify.py              # public/content/ as it stands; exit 1 on any failure
+
+The Client class is a reference model of the app's rules (README.md "Client rules"), state included: the
+self-test drives it through rotation, gaps, forged entries, root resets and stale devices. It is not the app's code.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import calendar, json, time
+import packlib as L
+import paths as P
+
+MAX_CHAIN = 1000     # entries in keys.json
+SKEW = 2 * 86400     # issued may be at most two days ahead of the device clock
+
+
+def now_ts():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _epoch(ts):
+    return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
+
+
+def check_manifest(m):
+    """updates.json payload, strict (same as the app's pkVerify)."""
+    L._fields(m, {"format": int, "seq": int, "issued": str, "packs": list}, {}, "updates")
+    if m["format"] != 1 or m["seq"] < 1 or not L.TS.match(m["issued"]) or len(m["packs"]) > L.MAX_PACKS:
+        raise L.PackError("updates: format 1, seq >= 1, issued UTC, at most 200 packs")
+    ids = set()
+    for p in m["packs"]:
+        L._fields(p, {"id": str, "v": int, "ts": str, "kind": str, "name": dict, "desc": dict, "n": int, "base": str,
+                      "files": list}, {"ev": str}, "updates.packs[]")
+        if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
+                or p["kind"] not in ("std", "event") or (p["kind"] == "event") != ("ev" in p)
+                or ("ev" in p and not L.EV.match(p["ev"])) or p["base"] != f"packs/{p['id']}-v{p['v']}/"
+                or not 1 <= p["n"] <= 2000 or len(p["files"]) != p["n"] + 1):
+            raise L.PackError(f"updates: pack entry {p.get('id')}")
+        for k, lim in (("name", 40), ("desc", 160)):
+            L._fields(p[k], {"is": str, "en": str}, {}, f"{p['id']}.{k}")
+            if not all(0 < len(x) <= lim for x in p[k].values()):
+                raise L.PackError(f"{p['id']}.{k}: 1..{lim} characters")
+        names = set()
+        for i, f in enumerate(p["files"]):
+            L._fields(f, {"p": str, "sha256": str, "size": int}, {}, f"{p['id']}.files[{i}]")
+            ok = L.HEX64.match(f["sha256"]) and f["size"] >= 1 and f["p"] not in names
+            if i == 0:
+                ok = ok and f["p"] == "pack.json" and f["size"] <= L.MAX_PACK_JSON
+            else:
+                ok = ok and f["p"].endswith(".mp3") and L.QID.match(f["p"][:-4]) and f["size"] <= L.MAX_MP3
+            if not ok:
+                raise L.PackError(f"{p['id']}.files[{i}]")
+            names.add(f["p"])
+        ids.add(p["id"])
+    return m
+
+
+def check_pack_on_disk(p, base_cols, base_q):
+    """One manifest entry against the files in public/content/<base> (what the app downloads)."""
+    d = P.PUB / p["base"]
+    on_disk = sorted(f.name for f in d.iterdir()) if d.is_dir() else []
+    if on_disk != sorted(f["p"] for f in p["files"]):
+        raise L.PackError(f"{p['base']}: files on disk do not match the list")
+    blobs = {}
+    for f in p["files"]:
+        b = (d / f["p"]).read_bytes()
+        if len(b) != f["size"] or L.sha256(b) != f["sha256"]:
+            raise L.PackError(f"{p['base']}{f['p']}: size or SHA-256 differs from the list")
+        blobs[f["p"]] = b
+    pk = json.loads(blobs["pack.json"].decode("utf-8"))
+    L.validate_pack(pk, base_cols, base_q, warn=False)
+    if (pk["pack"], pk["v"], pk["ts"], len(pk["q"])) != (p["id"], p["v"], p["ts"], p["n"]):
+        raise L.PackError(f"{p['base']}pack.json: id, v, ts or count differs from the list")
+    if [f["p"] for f in p["files"][1:]] != [q["id"] + ".mp3" for q in pk["q"]]:
+        raise L.PackError(f"{p['base']}: audio files are not in puzzle order")
+    if (p["kind"] == "event") != any("ev" in c for c in pk["cols"]):
+        raise L.PackError(f"{p['base']}: kind and ev disagree")
+    for n, b in blobs.items():
+        if n != "pack.json":
+            L.check_mp3(b)
+    return pk
+
+
+def pack_fingerprint(p):
+    return (p["id"], p["v"], p["ts"], tuple(f["sha256"] for f in p["files"]))
+
+
+class Client:
+    """State a device keeps (README "Client rules"). app: {"roots": {rN: spki}, "genesis": {"seq", "keys"}}."""
+
+    def __init__(self, app):
+        self.roots = dict(app["roots"])
+        self.seq = app["genesis"]["seq"]
+        self.rseq = app["genesis"]["rseq"]   # seq of the last root set applied
+        self.keys = [dict(k) for k in app["genesis"]["keys"]]   # age order, oldest first
+        self.useq = 0                 # updates.json seq floor
+        self.manifest = None
+        self.recheck = False          # set after a root reset: prune installed packs at the next good updates.json
+        self.installed = {}           # pack id -> fingerprint (id, v, ts, file hashes)
+
+    def kids(self):
+        return [k["kid"] for k in self.keys]
+
+    def _apply(self, e, now):
+        m, pay, sigs = L.open_entry(e)
+        if _epoch(m["issued"]) > _epoch(now) + SKEW:
+            raise L.PackError(f"seq {m['seq']}: issued in the future")
+        cur = {k["kid"]: k["pub"] for k in self.keys}
+        by_root = any(k in self.roots and L.verify(pay, s, self.roots[k]) for k, s in sigs)
+        if m["op"] == "set":
+            if not by_root:
+                raise L.PackError(f"seq {m['seq']}: set without a valid root signature")
+            self.keys = [dict(k) for k in m["keys"]]
+            self.rseq = m["seq"]
+            self.useq, self.manifest, self.recheck = 0, None, True
+        else:
+            by_key = any(k in cur and L.verify(pay, s, cur[k]) for k, s in sigs)
+            if not (by_key or by_root):
+                raise L.PackError(f"seq {m['seq']}: add not signed by a current key or a root key")
+            new = m["key"]
+            if new["kid"] in cur or new["kid"] in self.roots:
+                raise L.PackError(f"seq {m['seq']}: {new['kid']} is already a key")
+            if "replaces" in m:                        # the key it names goes, whatever the set's size
+                if m["replaces"] not in cur:
+                    raise L.PackError(f"seq {m['seq']}: replaces {m['replaces']}, which is not in the set")
+                self.keys = [k for k in self.keys if k["kid"] != m["replaces"]]
+            elif len(self.keys) >= L.MAX_KEYS:
+                self.keys = self.keys[1:]              # with two keys and none named, the oldest goes
+            self.keys.append({"kid": new["kid"], "pub": new["pub"]})
+        self.seq = m["seq"]
+
+    def apply_chain(self, chain, now):
+        """Apply keys.json's entries in order. Returns (entries applied, why it stopped or None)."""
+        n = 0
+        if len(chain) > MAX_CHAIN:
+            return n, f"more than {MAX_CHAIN} entries"
+        for i, e in enumerate(chain):
+            try:                                       # every entry must be well formed, also one already applied
+                m, _, _ = L.open_entry(e)
+                if _epoch(m["issued"]) > _epoch(now) + SKEW:
+                    raise L.PackError("issued in the future")
+            except (L.PackError, KeyError, TypeError) as x:
+                return n, f"entry {i}: {x}"
+            seq = m["seq"]
+            if m["op"] == "add":                       # adds count on from the device's place
+                if seq <= self.seq:
+                    continue
+                if seq != self.seq + 1:
+                    return n, f"gap: add has seq {seq}, expected {self.seq + 1}"
+            else:                                      # a root set may sit behind it (a thief moved it ahead)
+                if seq <= self.rseq:
+                    continue
+                if seq > self.seq + 1:
+                    return n, f"gap: set has seq {seq}, at most {self.seq + 1}"
+            try:
+                self._apply(e, now)
+            except L.PackError as x:
+                return n, str(x)
+            n += 1
+        return n, None
+
+    def accept_updates(self, env, now):
+        L._fields(env, {"kid": str, "payload": str, "sig": str}, {}, "updates.json")
+        cur = {k["kid"]: k["pub"] for k in self.keys}
+        if env["kid"] not in cur:
+            raise L.PackError(f"updates.json: {env['kid']} is not in the current key set {self.kids()}")
+        pay = L.b64d(env["payload"])
+        if not L.verify(pay, L.b64d(env["sig"]), cur[env["kid"]]):
+            raise L.PackError("updates.json: signature does not verify")
+        m = check_manifest(json.loads(pay.decode("utf-8")))
+        if m["seq"] < self.useq:
+            raise L.PackError(f"updates: seq {m['seq']} is lower than {self.useq} (rollback)")
+        if _epoch(m["issued"]) > _epoch(now) + SKEW:
+            raise L.PackError("updates: issued in the future")
+        self.useq, self.manifest = m["seq"], m
+        if self.recheck:
+            keep = {pack_fingerprint(p) for p in m["packs"]}
+            self.installed = {i: f for i, f in self.installed.items() if f in keep}
+            self.recheck = False
+        return m
+
+    def install(self, pack_id):
+        p = next(p for p in self.manifest["packs"] if p["id"] == pack_id)
+        self.installed[pack_id] = pack_fingerprint(p)
+
+
+def main():
+    ok = True
+    now = now_ts()
+    try:
+        app = L.load_app_keys()
+        c = Client(app)
+        ref = P.ROOT / "src" / "keys.js"          # where the app keeps ROOTS and GENESIS
+        if ref.exists():
+            import re
+            js = ref.read_text(encoding="utf-8")
+            miss = [k["kid"] for k in app["genesis"]["keys"] if k["pub"] not in js] + [
+                r for r, v in app["roots"].items() if v not in js]
+            ep = re.search(r"GENESIS=\{epoch:(\d+),seq:(\d+),rseq:(\d+)", js)
+            g = app["genesis"]
+            if miss or not ep or tuple(map(int, ep.groups())) != (g["epoch"], g["seq"], g["rseq"]):
+                print(f"warning: src/keys.js and app-keys.json differ ({', '.join(miss) or 'epoch/seq/rseq'}): "
+                      "app-keys.json must match the app players run")
+        chain = L.read_chain(P.KEYCHAIN)
+        n, why = c.apply_chain(chain, now)
+        print(f"keys.json: {len(chain)} entries, {n} applied from genesis seq {app['genesis']['seq']}; "
+              f"key set {c.kids()} at seq {c.seq}, rseq {c.rseq}")
+        if why:
+            raise L.PackError(f"keys.json stops: {why}")
+        if not P.UPDATES.exists():
+            raise L.PackError(f"{P.UPDATES.relative_to(P.ROOT)} missing: run sign_updates.py")
+        m = c.accept_updates(L.read_json(P.UPDATES), now)
+        print(f"updates.json: seq {m['seq']}, signed by {L.read_json(P.UPDATES)['kid']}, {len(m['packs'])} packs")
+        base_cols, base_q = L.base_ids()
+        for p in m["packs"]:
+            check_pack_on_disk(p, base_cols, base_q)
+            print(f"  {p['base']}: {p['n']} puzzles ok")
+    except (L.PackError, OSError, ValueError, KeyError) as e:
+        print(f"FAILED: {e}")
+        ok = False
+    print("all checks passed" if ok else "do not publish")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

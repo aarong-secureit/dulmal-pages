@@ -1,0 +1,16 @@
+{
+ "roots": {
+  "r1": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7FODi3mpQaYrNs8aO0sGld2IkGTKA3FtabMfpBVdmW9Nv9f5cMhvSD4lWy5K3p0RXzTNG3MA7t6vJoxUx1EBFA=="
+ },
+ "genesis": {
+  "epoch": 1,
+  "seq": 0,
+  "rseq": 0,
+  "keys": [
+   {
+    "kid": "k1",
+    "pub": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqPyErYo1vSijPHNcalzNgkQA4a6NhOEutvD7qddowDWi6blVzyb+1sOwgqhfWJMGFwduEfii94dKNYBhg2SQ2A=="
+   }
+  ]
+ }
+}

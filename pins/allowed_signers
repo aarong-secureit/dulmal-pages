@@ -1,0 +1,7 @@
+# Who may sign content commits: one line per SSH signing key.
+#   release-<name>  may release (make the newest commit of the release branch)
+#   author-<name>   may write commits that a releaser releases
+# Format: <principal> namespaces="git" <key type> <public key>
+# Add a releaser's key (the .pub of the key their git signs with), for example:
+#   release-aaron namespaces="git" ssh-ed25519 AAAA...
+release-aaron namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEqXV+oWzrsBze/IZ7JXnm9kntLKJJRXl2sHP7Qb33Cz Aaron_ID_FromMAC
