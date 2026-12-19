@@ -30,6 +30,12 @@ while (( $# )); do
 done
 [[ -n "$CONTENT" && -n "$BRANCH" && -n "$PINS" && -n "$LIVE" && -n "$OUT" ]] || { sed -n 4,9p "$0" >&2; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# Absolute paths: git runs with -C "$CONTENT", so a relative pins path (gate.yml passes "pins") would be looked up
+# inside the content clone, and every signature would read as unsigned.
+CONTENT="$(cd "$CONTENT" && pwd)" || exit 2
+PINS="$(cd "$PINS" && pwd)" || exit 2
+[[ "$LIVE" == https://* ]] || LIVE="$(cd "$LIVE" && pwd)" || exit 2
+mkdir -p "$(dirname "$OUT")"; OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 
 # Nothing from the machine's or the content repo's git settings may decide a signature: no system or global
 # config, no SSH agent, and every setting that matters is given on the command line (it beats repo config).
