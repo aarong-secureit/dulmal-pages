@@ -38,10 +38,10 @@ def check_manifest(m):
         if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
                 or p["kind"] not in ("std", "event") or (p["kind"] == "event") != ("ev" in p)
                 or ("ev" in p and not L.EV.match(p["ev"])) or p["base"] != f"packs/{p['id']}-v{p['v']}/"
-                or not 1 <= p["n"] <= 2000 or len(p["files"]) != p["n"] + 1):
+                or not 1 <= p["n"] <= 2000 or not p["n"] + 1 <= len(p["files"]) <= p["n"] + 1 + L.MAX_BG):
             raise L.PackError(f"updates: pack entry {p.get('id')}")
         for k, lim in (("name", 40), ("desc", 160)):
-            L._fields(p[k], {"is": str, "en": str}, {}, f"{p['id']}.{k}")
+            L._fields(p[k], {"is": str, "en": str}, {}, f"{p['id']}.{k}", limits={})
             if not all(0 < len(x) <= lim for x in p[k].values()):
                 raise L.PackError(f"{p['id']}.{k}: 1..{lim} characters")
         names = set()
@@ -50,8 +50,10 @@ def check_manifest(m):
             ok = L.HEX64.match(f["sha256"]) and f["size"] >= 1 and f["p"] not in names
             if i == 0:
                 ok = ok and f["p"] == "pack.json" and f["size"] <= L.MAX_PACK_JSON
-            else:
+            elif i <= p["n"]:
                 ok = ok and f["p"].endswith(".mp3") and L.QID.match(f["p"][:-4]) and f["size"] <= L.MAX_MP3
+            else:
+                ok = ok and f["p"].endswith(".jpg") and L.CID.match(f["p"][:-4]) and f["size"] <= L.MAX_JPG
             if not ok:
                 raise L.PackError(f"{p['id']}.files[{i}]")
             names.add(f["p"])
@@ -75,13 +77,15 @@ def check_pack_on_disk(p, base_cols, base_q):
     L.validate_pack(pk, base_cols, base_q, warn=False)
     if (pk["pack"], pk["v"], pk["ts"], len(pk["q"])) != (p["id"], p["v"], p["ts"], p["n"]):
         raise L.PackError(f"{p['base']}pack.json: id, v, ts or count differs from the list")
-    if [f["p"] for f in p["files"][1:]] != [q["id"] + ".mp3" for q in pk["q"]]:
-        raise L.PackError(f"{p['base']}: audio files are not in puzzle order")
+    if [f["p"] for f in p["files"]] != L.pack_files(pk):
+        raise L.PackError(f"{p['base']}: files are not pack.json, the audio in puzzle order, then the backdrops in collection order")
     if (p["kind"] == "event") != any("ev" in c for c in pk["cols"]):
         raise L.PackError(f"{p['base']}: kind and ev disagree")
     for n, b in blobs.items():
-        if n != "pack.json":
+        if n.endswith(".mp3"):
             L.check_mp3(b)
+        elif n.endswith(".jpg"):
+            L.check_jpeg(b)
     return pk
 
 

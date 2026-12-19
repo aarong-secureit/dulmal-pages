@@ -1,9 +1,9 @@
 [
- {"id":"ecf1668a-f6f2-45f1","sk":"jol","ev":"2026-12","name":"Jól","en":"Christmas","d":"Jólasveinar, Grýla og hefðir","ed":"Yule Lads, Grýla and traditions","cal":"Ein jólagáta á hverjum degi í desember. Jólasveinarnir koma frá og með 12. desember.","ecal":"One Christmas quote for each day of December. The Yule Lads arrive from the 12th."},
- {"id":"3c8043f1-1684-49ad","sk":"mal","name":"Málshættir","en":"Proverbs","d":"Gamlir íslenskir málshættir","ed":"Old Icelandic proverbs"},
- {"id":"733881fc-b4e1-432d","sk":"ord","name":"Daglegt mál","en":"Everyday Icelandic","d":"Setningar og orðatiltæki","ed":"Phrases and idioms"},
- {"id":"0b0dc8bc-0ebf-4285","sk":"forn","name":"Fornrit","en":"Eddas and sagas","d":"Hávamál, Njála, Laxdæla","ed":"Hávamál, Njála, Laxdæla"},
- {"id":"e3a113a8-28e9-4438","sk":"skald","name":"Skáldin","en":"The poets","d":"Jónas, Bjarni, Matthías og fleiri","ed":"Jónas, Bjarni, Matthías and more"},
- {"id":"46128f88-a218-4387","sk":"frod","name":"Fróðleikur","en":"Facts about Iceland","d":"Land, saga og náttúra","ed":"Land, history and nature"},
- {"id":"4ee7a916-4023-4220","sk":"ruv","name":"Auðskilið","en":"Easy news","d":"Fréttir á auðskildu máli frá RÚV","ed":"News in easy Icelandic from RÚV"}
+ {"id":"ecf1668a-f6f2-45f1","sk":"jol","ev":"2026-12","name":"Jól","en":"Christmas","d":"Jólasveinar, Grýla og hefðir","ed":"Yule Lads, Grýla and traditions","cal":"Ein jólagáta á hverjum degi í desember. Jólasveinarnir koma frá og með 12. desember.","ecal":"One Christmas quote for each day of December. The Yule Lads arrive from the 12th.","bg":30},
+ {"id":"3c8043f1-1684-49ad","sk":"mal","name":"Málshættir","en":"Proverbs","d":"Gamlir íslenskir málshættir","ed":"Old Icelandic proverbs","bg":30},
+ {"id":"733881fc-b4e1-432d","sk":"ord","name":"Daglegt mál","en":"Everyday Icelandic","d":"Setningar og orðatiltæki","ed":"Phrases and idioms","bg":30},
+ {"id":"0b0dc8bc-0ebf-4285","sk":"forn","name":"Fornrit","en":"Eddas and sagas","d":"Hávamál, Njála, Laxdæla","ed":"Hávamál, Njála, Laxdæla","bg":30},
+ {"id":"e3a113a8-28e9-4438","sk":"skald","name":"Skáldin","en":"The poets","d":"Jónas, Bjarni, Matthías og fleiri","ed":"Jónas, Bjarni, Matthías and more","bg":30},
+ {"id":"46128f88-a218-4387","sk":"frod","name":"Fróðleikur","en":"Facts about Iceland","d":"Land, saga og náttúra","ed":"Land, history and nature","bg":30},
+ {"id":"4ee7a916-4023-4220","sk":"ruv","name":"Auðskilið","en":"Easy news","d":"Fréttir á auðskildu máli frá RÚV","ed":"News in easy Icelandic from RÚV","bg":30}
 ]

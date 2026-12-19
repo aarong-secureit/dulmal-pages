@@ -27,13 +27,18 @@ ROOT_KID = re.compile(r"^r[0-9]{1,6}$")            # root keys: r1, r2, ...
 
 MAX_PACK_JSON = 256 * 1024
 MAX_MP3 = 400 * 1024
+# Collection backdrops (src/backdrop.js): one JPEG per collection with field bg, exactly BG_SIZE square
+MAX_JPG = 200 * 1024
+BG_SIZE = 1080
+BG_LO, BG_HI = 5, 40          # bg: the strength asked for, in per cent
+MAX_BG = 20                   # backdrops in one pack
 MAX_PACK = 24 * 1024 * 1024
 MAX_PACKS = 200
 MAX_KEYS = 2          # content keys in the set at one time
 MAX_SIGS = 3          # signatures on one chain entry
 
 COL_REQ = {"id": str, "name": str, "en": str, "d": str, "ed": str, "beta": bool}
-COL_OPT = {"ev": str, "cal": str, "ecal": str}
+COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int}
 Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
 Q_OPT = {"fx": bool, "lad": bool}
 LIMITS = {"name": 40, "en": 40, "d": 120, "ed": 120, "cal": 240, "ecal": 240, "t": 200, "s": 160, "e": 400}
@@ -95,7 +100,10 @@ def base_ids():
 
 # ---------------------------------------------------------------- pack.json
 
-def _fields(obj, req, opt, where):
+def _fields(obj, req, opt, where, limits=None):
+    """limits: per-field length limits (default LIMITS, the pack.json fields). Pass {} where the caller checks lengths
+    itself: a pack's name and desc are {is, en} too, and LIMITS['en'] (a collection's English name) must not apply."""
+    limits = LIMITS if limits is None else limits
     if not isinstance(obj, dict):
         raise PackError(f"{where}: not an object")
     extra = set(obj) - set(req) - set(opt)
@@ -109,8 +117,8 @@ def _fields(obj, req, opt, where):
         if type(v) is not t:
             raise PackError(f"{where}.{k}: must be {t.__name__}")
         if t is str:
-            if k in LIMITS and not (0 < len(v) <= LIMITS[k]):
-                raise PackError(f"{where}.{k}: length 1..{LIMITS[k]}")
+            if k in limits and not (0 < len(v) <= limits[k]):
+                raise PackError(f"{where}.{k}: length 1..{limits[k]}")
             if not PLAIN.match(v):
                 raise PackError(f"{where}.{k}: forbidden characters")
 
@@ -131,6 +139,8 @@ def validate_pack(p, base_cols, base_q, warn=True):
             raise PackError(f"cols[{i}].id")
         if "ev" in c and (not EV.match(c["ev"]) or c["beta"]):
             raise PackError(f"cols[{i}].ev")
+        if "bg" in c and not BG_LO <= c["bg"] <= BG_HI:
+            raise PackError(f"cols[{i}].bg: backdrop strength {BG_LO}..{BG_HI} (per cent)")
         cols[c["id"]] = c
     if not p["q"] or len(p["q"]) > 2000:
         raise PackError("q: 1..2000 puzzles")
@@ -164,6 +174,97 @@ def check_mp3(b):
         raise PackError("mp3 size")
     if not (b[:3] == b"ID3" or (b[0] == 0xFF and (b[1] & 0xE0) == 0xE0)):
         raise PackError("not an mp3")
+
+
+def pack_files(p):
+    """The file names of a pack, in list order: pack.json, the audio in puzzle order, the backdrops in collection order."""
+    bgs = [f"{c['id']}.jpg" for c in p["cols"] if "bg" in c]
+    if len(bgs) > MAX_BG:
+        raise PackError(f"at most {MAX_BG} backdrops in one pack")
+    return ["pack.json"] + [f"{q['id']}.mp3" for q in p["q"]] + bgs
+
+
+_JPG_SEG = {0xE0, 0xDB, 0xC4, 0xC0, 0xC2, 0xDD}
+
+
+def check_jpeg(b):
+    """Same as the app's jpegInfo: baseline or progressive JPEG, BG_SIZE square, 8-bit grey or YCbCr, no metadata
+    (only JFIF header, tables, frame and restart segments before the image data), nothing after the end marker."""
+    n = len(b)
+    if not (64 <= n <= MAX_JPG) or b[:2] != b"\xff\xd8" or b[-2:] != b"\xff\xd9":
+        raise PackError("backdrop: not a JPEG, or too big")
+    i, sof, w, h = 2, 0, 0, 0
+    while True:
+        if i + 4 > n or b[i] != 0xFF:
+            raise PackError("backdrop: broken JPEG")
+        m = b[i + 1]
+        if m == 0xDA:
+            break
+        if m not in _JPG_SEG:
+            raise PackError(f"backdrop: JPEG segment {m:#04x} not allowed (metadata? use make_pack.py, it strips it)")
+        ln = (b[i + 2] << 8) | b[i + 3]
+        if ln < 2 or i + 2 + ln > n:
+            raise PackError("backdrop: broken JPEG")
+        if m in (0xC0, 0xC2):
+            if ln < 8 or b[i + 4] != 8 or b[i + 9] not in (1, 3):
+                raise PackError("backdrop: 8-bit grey or colour JPEG only")
+            h, w, sof = (b[i + 5] << 8) | b[i + 6], (b[i + 7] << 8) | b[i + 8], sof + 1
+        i += 2 + ln
+    if sof != 1 or (w, h) != (BG_SIZE, BG_SIZE):
+        raise PackError(f"backdrop: must be {BG_SIZE}x{BG_SIZE} (it is {w}x{h})")
+
+
+# The board's colours while a backdrop shows (src/style.css :root and .stage.hasbg, src/backdrop.js THEMES). Keep the
+# three in step.
+THEMES = {
+    "light": {"bg": "#ffffff", "text": ["#0c1b2e", "#02529c", "#4a5e78"], "line": "#aabfd6"},
+    "dark": {"bg": "#06172d", "text": ["#eef4fb", "#7cbaf3", "#a9bdd6"], "line": "#2a4f7d"},
+}
+
+
+def _rgb(h):
+    return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+def _lin(c):
+    c /= 255
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def lum(px):
+    r, g, b = px
+    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def contrast(a, b):
+    return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+
+
+def faded(px, theme, a):
+    """One pixel of the picture as the board shows it: mixed with the page colour, a = strength 0..1."""
+    B = _rgb(THEMES[theme]["bg"])
+    return [B[k] * (1 - a) + px[k] * a for k in range(3)]
+
+
+def backdrop_strength(pixels, theme, want):
+    """The app's rule (backdrop.js strength): the highest strength in per cent, at most want, at which every pixel of
+    the faded picture keeps 4.5:1 against the text colours and 1.2:1 against the faint line, on the page's side of it."""
+    T = THEMES[theme]
+    texts = [lum(_rgb(h)) for h in T["text"]]
+    Ll = lum(_rgb(T["line"]))
+    side = (lum(_rgb(T["bg"])) > Ll) - (lum(_rgb(T["bg"])) < Ll)
+
+    def ok(a):
+        for px in pixels:
+            L = lum(faded(px, theme, a))
+            if any(contrast(L, t) < 4.5 for t in texts) or contrast(L, Ll) < 1.2 or ((L > Ll) - (L < Ll)) != side:
+                return False
+        return True
+
+    for p in range(min(BG_HI, max(0, int(want))), 0, -1):
+        if ok(p / 100):
+            return p
+    return 0
 
 
 def sha256(b):
