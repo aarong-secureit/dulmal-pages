@@ -2,11 +2,14 @@
 # The dulmal content gate: decides whether the content repo's release branch may go live, and stages it.
 # GitHub does not decide; this does (the same model as website-docker's deploy-production.sh, verify_release).
 #
-#   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first]
+#   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first] [--site DIR]
 #
 #   DIR     a fresh clone of the content repo (origin/<branch> is what would go live)
 #   pins    this repo's pins/: who may release, GitHub's signing key, the app's keys and built-in ids
 #   live    the live site: its release.json says which content commit runs now
+#   site    this repo's own static pages (privacy policy, support), staged beside the content by gate/site.py.
+#           When only they changed (the content commit is the live one), the live commit is staged again with
+#           them: its commits were checked when it went live, so only check.py runs.
 #
 # A release is accepted only if
 #   1. the branch's newest commit was made by a RELEASER: their SSH key (principal release-<name> in
@@ -20,11 +23,11 @@
 # Exit 0: staged in --out, deploy it. 10: nothing new. 3: refused. 2: usage, or something could not be read.
 set -euo pipefail
 
-CONTENT="" BRANCH="" PINS="" LIVE="" OUT="" FIRST=0
+CONTENT="" BRANCH="" PINS="" LIVE="" OUT="" FIRST=0 SITE=""
 while (( $# )); do
   case "$1" in
     --content) CONTENT="$2"; shift 2 ;; --branch) BRANCH="$2"; shift 2 ;; --pins) PINS="$2"; shift 2 ;;
-    --live) LIVE="$2"; shift 2 ;; --out) OUT="$2"; shift 2 ;; --first) FIRST=1; shift ;;
+    --live) LIVE="$2"; shift 2 ;; --out) OUT="$2"; shift 2 ;; --first) FIRST=1; shift ;; --site) SITE="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -34,6 +37,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # inside the content clone, and every signature would read as unsigned.
 CONTENT="$(cd "$CONTENT" && pwd)" || exit 2
 PINS="$(cd "$PINS" && pwd)" || exit 2
+[[ -z "$SITE" ]] || SITE="$(cd "$SITE" && pwd)" || exit 2
 [[ "$LIVE" == https://* ]] || LIVE="$(cd "$LIVE" && pwd)" || exit 2
 mkdir -p "$(dirname "$OUT")"; OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
 
@@ -72,7 +76,20 @@ elif (( ! FIRST )); then
   echo "the live site has no release.json: for the very first publish run with --first" >&2; exit 2
 fi
 echo "=== content release: ${FROM:+${FROM:0:7} -> }${TO:0:7} (origin/$BRANCH)"
-[[ "$FROM" == "$TO" ]] && { echo "nothing new"; exit 10; }
+RESTAGE=0
+if [[ "$FROM" == "$TO" ]]; then
+  [[ -n "$SITE" ]] || { echo "nothing new"; exit 10; }
+  want="$(python3 -I "$HERE/site.py" hash "$SITE")" || { rc=$?; echo "$want"; exit "$rc"; }
+  if [[ "$LIVE" == https://* ]]; then
+    have="$(curl -sS --max-time 20 "${LIVE%/}/site.json?gate=$RANDOM$RANDOM" 2>/dev/null || true)"
+  else
+    have="$(cat "$LIVE/site.json" 2>/dev/null || true)"
+  fi
+  have="$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get("hash",""))' "$have" 2>/dev/null || true)"
+  [[ "$want" != "$have" ]] || { echo "nothing new"; exit 10; }
+  echo "content unchanged; site pages changed: staging the live commit ${TO:0:7} again with them"
+  RESTAGE=1
+fi
 
 # signer_of <commit> -> "ssh <principal>", "github <author e-mail>" or "none"
 signer_of() {
@@ -98,6 +115,7 @@ github_pr_merge() { # <commit>: two parents and GitHub's subject
   [[ "$("${G[@]}" log -1 --format=%s "$1")" == "Merge pull request #"* ]]
 }
 
+if (( ! RESTAGE )); then
 s="$(signer_of "$TO")"; r="$(role_of "$s")"
 [[ "$r" == release ]] || { echo "REFUSED ${TO:0:7}: the newest commit was not made by a releaser (${s/none/unsigned})"; exit 3; }
 if [[ "$s" == "github "* ]] && ! github_pr_merge "$TO"; then
@@ -129,8 +147,11 @@ for c in $list; do
 done
 (( bad )) && { echo "($bad of $count commits not signed by a pinned person)"; exit 3; }
 echo "ok: released by $(signer_of "$TO" | cut -d' ' -f2), all $count new commit(s) signed by pinned people"
+fi
 
 args=(--repo "$CONTENT" --commit "$TO" --pins "$PINS" --live "$LIVE" --out "$OUT")
 (( FIRST )) && args+=(--first)
 set +e; python3 -I "$HERE/check.py" "${args[@]}"; rc=$?; set -e
-exit "$rc"
+(( rc == 0 )) || exit "$rc"
+[[ -z "$SITE" ]] || python3 -I "$HERE/site.py" stage "$SITE" "$OUT" || exit $?
+exit 0

@@ -1,5 +1,6 @@
 # The content gate. Pulls the content repo's release branch, decides whether it may go live (gate/gate.sh: pinned
-# signers, forward only, the app's own content rules) and deploys only what the signed list names to GitHub Pages.
+# signers, forward only, the app's own content rules) and deploys only what the signed list names to GitHub Pages,
+# plus this repo's own static pages (site/: privacy policy, support; gate/site.py).
 # Runs only from this repo's main: every 15 minutes, by hand, or when the content repo asks (notify-gate.yml, if
 # its token is set). A run with nothing new ends in seconds. GitHub turns schedules off after 60 days without a
 # commit here (it e-mails first): Actions > gate > Enable workflow turns it back on.
@@ -32,7 +33,8 @@ jobs:
         with:
           persist-credentials: false
       # First only the release branch's newest commit (git ls-remote): when it is the one the live site already runs
-      # (its release.json), nothing is cloned and the run ends. Otherwise the branch is cloned for the gate.
+      # (its release.json) and the site pages are the live ones (site.json), nothing is cloned and the run ends.
+      # Otherwise the branch is cloned for the gate.
       - name: Clone the content release branch if it moved (read-only deploy key)
         id: new
         env:
@@ -51,8 +53,11 @@ jobs:
           tip="$(git ls-remote "git@github.com:$REPO.git" refs/heads/release | cut -f1)"
           live="$(curl -sS --max-time 20 "${SITE_URL%/}/release.json?gate=$RANDOM$RANDOM" \
             | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' 2>/dev/null || true)"
-          if [[ -z "$FIRST" && "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$live" ]]; then
-            echo "nothing new: release is at ${tip:0:7}, which is live"
+          want="$(python3 -I gate/site.py hash site)"
+          have="$(curl -sS --max-time 20 "${SITE_URL%/}/site.json?gate=$RANDOM$RANDOM" \
+            | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("hash",""))' 2>/dev/null || true)"
+          if [[ -z "$FIRST" && "$tip" =~ ^[0-9a-f]{40}$ && "$tip" == "$live" && "$want" == "$have" ]]; then
+            echo "nothing new: release is at ${tip:0:7} and the site pages are the live ones"
             echo "changed=no" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -66,7 +71,7 @@ jobs:
           FIRST: ${{ inputs.first && '--first' || '' }}
         run: |
           set +e
-          gate/gate.sh --content content --branch release --pins pins --live "$SITE_URL" --out _site $FIRST
+          gate/gate.sh --content content --branch release --pins pins --live "$SITE_URL" --out _site --site site $FIRST
           rc=$?
           set -e
           case $rc in
