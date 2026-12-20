@@ -38,7 +38,7 @@ def check_manifest(m):
         if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
                 or p["kind"] not in ("std", "event") or (p["kind"] == "event") != ("ev" in p)
                 or ("ev" in p and not L.EV.match(p["ev"])) or p["base"] != f"packs/{p['id']}-v{p['v']}/"
-                or not 1 <= p["n"] <= 2000 or not p["n"] + 1 <= len(p["files"]) <= p["n"] + 1 + L.MAX_BG):
+                or not 1 <= p["n"] <= 2000 or not p["n"] + 1 <= len(p["files"]) <= p["n"] + 1 + L.MAX_BG + L.MAX_PIC):
             raise L.PackError(f"updates: pack entry {p.get('id')}")
         for k, lim in (("name", 40), ("desc", 160)):
             L._fields(p[k], {"is": str, "en": str}, {}, f"{p['id']}.{k}", limits={})
@@ -52,6 +52,8 @@ def check_manifest(m):
                 ok = ok and f["p"] == "pack.json" and f["size"] <= L.MAX_PACK_JSON
             elif i <= p["n"]:
                 ok = ok and f["p"].endswith(".mp3") and L.QID.match(f["p"][:-4]) and f["size"] <= L.MAX_MP3
+            elif f["p"].endswith(".pic.jpg"):
+                ok = ok and L.CID.match(f["p"][:-8]) and f["size"] <= L.MAX_PIC_JPG
             else:
                 ok = ok and f["p"].endswith(".jpg") and L.CID.match(f["p"][:-4]) and f["size"] <= L.MAX_JPG
             if not ok:
@@ -78,12 +80,14 @@ def check_pack_on_disk(p, base_cols, base_q):
     if (pk["pack"], pk["v"], pk["ts"], len(pk["q"])) != (p["id"], p["v"], p["ts"], p["n"]):
         raise L.PackError(f"{p['base']}pack.json: id, v, ts or count differs from the list")
     if [f["p"] for f in p["files"]] != L.pack_files(pk):
-        raise L.PackError(f"{p['base']}: files are not pack.json, the audio in puzzle order, then the backdrops in collection order")
+        raise L.PackError(f"{p['base']}: files are not pack.json, the audio in puzzle order, then the backdrops, then the hidden pictures, each in collection order")
     if (p["kind"] == "event") != any("ev" in c for c in pk["cols"]):
         raise L.PackError(f"{p['base']}: kind and ev disagree")
     for n, b in blobs.items():
         if n.endswith(".mp3"):
             L.check_mp3(b)
+        elif n.endswith(".pic.jpg"):
+            L.check_pic(b)
         elif n.endswith(".jpg"):
             L.check_jpeg(b)
     return pk
