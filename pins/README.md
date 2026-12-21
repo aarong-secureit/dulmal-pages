@@ -1,12 +1,12 @@
 # Pins
 
-What the gate trusts. Only the owner of this repo changes these, in a commit of their own.
+What the gate trusts. Only the owner of this repo changes these, in a commit of their own. Only SSH signatures by
+the keys in `allowed_signers` count: GitHub's own signature (web merges and edits) is not trusted, because the author
+e-mail on such a commit is whatever its maker set.
 
 | File | What | Where it comes from |
 |---|---|---|
 | `allowed_signers` | SSH keys that may sign content commits (`release-*`, `author-*`) | each person's signing key `.pub` |
-| `github_identities` | e-mails GitHub records as the author of a PR merge it signs | each person's GitHub commit e-mail |
-| `github-web-flow.asc` | GitHub's signing key for web merges, fingerprint `968479A1AFF927E37D1A566BB5690EEEBB952194` (since 2024-01-16) | `gh api users/web-flow/gpg_keys` |
 | `known_hosts` | github.com's SSH host key, for cloning the content repo | `gh api meta`, fingerprint `SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU` |
 | `app/app-keys.json` | the root and genesis content keys built into the app | dulmal `maintainer/app-keys.json` |
 | `app/collections.json`, `app/puzzles.json` | the app's built-in content ids (packs must not reuse them) | dulmal `src/content/` |

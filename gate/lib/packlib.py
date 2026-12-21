@@ -792,8 +792,9 @@ def read_json(path: Path):
 
 def load_app_keys():
     """What the app is built with (maintainer/app-keys.json mirrors it):
-    {"roots": {rN: "ssh-ed25519 <base64>"}, "genesis": {"epoch": e, "seq": n, "rseq": r, "keys": [{"kid": kN, "pub": spki}]}}
-    rseq is the seq of the last root set the genesis already includes (0 if none).
+    {"roots": {rN: "ssh-ed25519 <base64>"}, "genesis": {"epoch": e, "seq": n, "rseq": r, "issued": ts, "keys": [{"kid": kN, "pub": spki}]}}
+    rseq is the seq of the last root set the genesis already includes (0 if none). issued (optional, src/keys.js
+    GENESIS_ISSUED): no updates.json issued before it counts, so an old list cannot come back after an epoch reset.
     A release that raises epoch makes every device drop what it learnt and start from that genesis."""
     if not P.APPKEYS.exists():
         raise PackError(f"{P.APPKEYS} missing")
@@ -804,7 +805,9 @@ def load_app_keys():
     if len(set(a["roots"].values())) != len(a["roots"]):
         raise PackError("app-keys.json roots: each key once")
     g = a["genesis"]
-    _fields(g, {"epoch": int, "seq": int, "rseq": int, "keys": list}, {}, "genesis")
+    _fields(g, {"epoch": int, "seq": int, "rseq": int, "keys": list}, {"issued": str}, "genesis")
+    if "issued" in g and not TS.match(g["issued"]):
+        raise PackError("genesis.issued: YYYY-MM-DDTHH:MM:SSZ")
     check_keyset(g["keys"], "genesis.keys")
     if not 0 <= g["rseq"] <= g["seq"]:
         raise PackError("genesis: 0 <= rseq <= seq")

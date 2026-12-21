@@ -44,7 +44,7 @@ def check_manifest(m):
             raise L.PackError(f"updates: pack entry {p.get('id')}")
         for k, lim in (("name", 40), ("desc", 160)):
             L._fields(p[k], {"is": str, "en": str}, {}, f"{p['id']}.{k}", limits={})
-            if not all(0 < len(x) <= lim for x in p[k].values()):
+            if not all(0 < L.jslen(x) <= lim for x in p[k].values()):   # as the app counts (UTF-16)
                 raise L.PackError(f"{p['id']}.{k}: 1..{lim} characters")
         names = set()
         for i, f in enumerate(p["files"]):
@@ -114,6 +114,7 @@ class Client:
         self.useq = 0                 # updates.json seq floor
         self.upay = None              # payload of the list at that seq: another list with the same seq is refused
         self.since = ""               # issued time of the last root set: a list issued before it is refused
+        self.gissued = app["genesis"].get("issued", "")   # the app's floor (GENESIS_ISSUED): nothing issued before it
         self.manifest = None
         self.recheck = False          # set after a root reset: prune installed packs at the next good updates.json
         self.installed = {}           # pack id -> fingerprint (id, v, ts, file hashes)
@@ -195,6 +196,8 @@ class Client:
             raise L.PackError(f"updates: another list with the same seq {m['seq']}")
         if self.since and m["issued"] < self.since:
             raise L.PackError(f"updates: issued {m['issued']}, before the root set of {self.since} (replay)")
+        if self.gissued and m["issued"] < self.gissued:
+            raise L.PackError(f"updates: issued {m['issued']}, before the app's genesis of {self.gissued} (replay)")
         if _epoch(m["issued"]) > _epoch(now) + SKEW:
             raise L.PackError("updates: issued in the future")
         self.useq, self.upay, self.manifest = m["seq"], env["payload"], m
@@ -225,6 +228,9 @@ def main():
                 miss.append("ROOTS")
             ep = re.search(r"GENESIS=\{epoch:(\d+),seq:(\d+),rseq:(\d+)", js)
             g = app["genesis"]
+            gi = re.search(r"const GENESIS_ISSUED='([^']*)'", js)
+            if (gi.group(1) if gi else "") != g.get("issued", ""):
+                miss.append("GENESIS_ISSUED")
             if miss or not ep or tuple(map(int, ep.groups())) != (g["epoch"], g["seq"], g["rseq"]):
                 print(f"warning: src/keys.js and app-keys.json differ ({', '.join(miss) or 'epoch/seq/rseq'}): "
                       "app-keys.json must match the app players run")

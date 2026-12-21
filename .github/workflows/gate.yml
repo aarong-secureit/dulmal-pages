@@ -1,8 +1,7 @@
 # The content gate. Pulls the content repo's release branch, decides whether it may go live (gate/gate.sh: pinned
 # signers, forward only, the app's own content rules) and deploys only what the signed list names to GitHub Pages,
 # plus this repo's own static pages (site/: privacy policy, support; gate/site.py).
-# Runs only from this repo's main: every 15 minutes, by hand, or when the content repo asks (notify-gate.yml, if
-# its token is set). A run with nothing new ends in seconds. GitHub turns schedules off after 60 days without a
+# Runs only from this repo's main: every 15 minutes, or by hand. A run with nothing new ends in seconds. GitHub turns schedules off after 60 days without a
 # commit here (it e-mails first): Actions > gate > Enable workflow turns it back on.
 # The content repo cannot change this workflow, the gate or the pins.
 name: gate

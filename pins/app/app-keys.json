@@ -6,6 +6,7 @@
   "epoch": 1,
   "seq": 0,
   "rseq": 0,
+  "issued": "2026-12-19T00:00:00Z",
   "keys": [
    {
     "kid": "k1",
