@@ -47,6 +47,14 @@ COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool}
 Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
 Q_OPT = {"fx": bool, "lad": bool}
 LIMITS = {"name": 40, "en": 40, "d": 120, "ed": 120, "cal": 240, "ecal": 240, "t": 200, "s": 160, "e": 400}
+# Weekly verses (src/verse.js) in a verse pack (kind "verse"): pack.json carries "vs" and no collections or puzzles,
+# and is the pack's only file. w (optional) ties a stanza to a week: that week's Sunday (UTC); several may share one.
+VS_REQ = {"id": str, "work": str, "by": str, "st": int, "src": str, "text": list}
+VS_OPT = {"w": str}
+VS_MAX = 520
+VSID = re.compile(r"^[0-9a-f]{8}\Z")
+WEEK = re.compile(r"^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\Z")
+VSRC = re.compile(r'^https://[a-z0-9.-]+/[^\s"<>]{0,180}\Z')
 
 
 class PackError(ValueError):
@@ -121,9 +129,45 @@ def _fields(obj, req, opt, where, limits=None):
                 raise PackError(f"{where}.{k}: forbidden characters")
 
 
+def validate_verses(vs):
+    """The stanzas of a verse pack, strict (the app's vsCheck in src/packs.js)."""
+    import datetime
+    if not 1 <= len(vs) <= VS_MAX:
+        raise PackError(f"vs: 1..{VS_MAX} stanzas")
+    ids = set()
+    for i, v in enumerate(vs):
+        _fields(v, VS_REQ, VS_OPT, f"vs[{i}]", limits={})
+        if "w" in v:
+            try:
+                d = datetime.date.fromisoformat(v["w"]) if WEEK.match(v["w"]) else None
+            except ValueError:
+                d = None
+            if not d or d.isoformat() != v["w"] or d.weekday() != 6:
+                raise PackError(f"vs[{i}].w: the Sunday a week starts, YYYY-MM-DD, or leave it out")
+        if not VSID.match(v["id"]) or v["id"] in ids:
+            raise PackError(f"vs[{i}].id: 8 hex digits, unique")
+        if not (0 < jslen(v["work"]) <= 60 and TXT.match(v["work"])) or not (jslen(v["by"]) <= 60 and (not v["by"] or TXT.match(v["by"]))):
+            raise PackError(f"vs[{i}]: work 1..60 and by 0..60 characters, letters and ordinary punctuation")
+        if not 0 <= v["st"] <= 999 or not VSRC.match(v["src"]):
+            raise PackError(f"vs[{i}]: st 0..999, src an https link")
+        t = v["text"]
+        if not (4 <= len(t) <= 10 and all(isinstance(x, str) and 0 < jslen(x) <= 60 and TXT.match(x) for x in t)
+                and jslen(" ".join(t)) <= 330 and re.search(f"[{LETTERS}]", " ".join(t))):
+            raise PackError(f"vs[{i}].text: 4..10 lines of 1..60 characters, 330 in all")
+        ids.add(v["id"])
+
+
 def validate_pack(p, base_cols, base_q, warn=True):
-    """p: parsed pack.json. base_cols/base_q: ids already in the game (built-in content)."""
-    _fields(p, {"format": int, "pack": str, "v": int, "ts": str, "cols": list, "q": list}, {}, "pack")
+    """p: parsed pack.json. base_cols/base_q: ids already in the game (built-in content). A verse pack has "vs" and no
+    collections or puzzles; any other pack has no "vs"."""
+    _fields(p, {"format": int, "pack": str, "v": int, "ts": str, "cols": list, "q": list}, {"vs": list}, "pack")
+    if "vs" in p:
+        if p["cols"] or p["q"]:
+            raise PackError("a verse pack has no collections or puzzles")
+        if not TS.match(p["ts"]) or p["format"] != 1 or not CID.match(p["pack"]) or not (1 <= p["v"] <= 9999):
+            raise PackError("pack format, id, version or ts")
+        validate_verses(p["vs"])
+        return p
     if not TS.match(p["ts"]):
         raise PackError("pack.ts must be UTC like 2027-01-01T00:00:00Z")
     if p["format"] != 1:
@@ -195,6 +239,11 @@ def check_mp3(b):
         raise PackError("mp3 size")
     if not (b[:3] == b"ID3" or (b[0] == 0xFF and (b[1] & 0xE0) == 0xE0)):
         raise PackError("not an mp3")
+
+
+def pack_count(p):
+    """n in the list: puzzles, or stanzas for a verse pack."""
+    return len(p["vs"]) if "vs" in p else len(p["q"])
 
 
 def pack_files(p):

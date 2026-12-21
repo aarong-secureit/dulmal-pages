@@ -36,9 +36,11 @@ def check_manifest(m):
         L._fields(p, {"id": str, "v": int, "ts": str, "kind": str, "name": dict, "desc": dict, "n": int, "base": str,
                       "files": list}, {"ev": str}, "updates.packs[]")
         if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
-                or p["kind"] not in ("std", "event") or (p["kind"] == "event") != ("ev" in p)
+                or p["kind"] not in ("std", "event", "verse") or (p["kind"] == "event") != ("ev" in p)
                 or ("ev" in p and not L.EV.match(p["ev"])) or p["base"] != f"packs/{p['id']}-v{p['v']}/"
-                or not 1 <= p["n"] <= 2000 or not p["n"] + 1 <= len(p["files"]) <= p["n"] + 1 + L.MAX_BG + L.MAX_PIC):
+                or not 1 <= p["n"] <= (L.VS_MAX if p["kind"] == "verse" else 2000)
+                or (len(p["files"]) != 1 if p["kind"] == "verse"
+                    else not p["n"] + 1 <= len(p["files"]) <= p["n"] + 1 + L.MAX_BG + L.MAX_PIC)):
             raise L.PackError(f"updates: pack entry {p.get('id')}")
         for k, lim in (("name", 40), ("desc", 160)):
             L._fields(p[k], {"is": str, "en": str}, {}, f"{p['id']}.{k}", limits={})
@@ -77,12 +79,14 @@ def check_pack_on_disk(p, base_cols, base_q):
         blobs[f["p"]] = b
     pk = json.loads(blobs["pack.json"].decode("utf-8"))
     L.validate_pack(pk, base_cols, base_q, warn=False)
-    if (pk["pack"], pk["v"], pk["ts"], len(pk["q"])) != (p["id"], p["v"], p["ts"], p["n"]):
+    if (pk["pack"], pk["v"], pk["ts"], L.pack_count(pk)) != (p["id"], p["v"], p["ts"], p["n"]):
         raise L.PackError(f"{p['base']}pack.json: id, v, ts or count differs from the list")
     if [f["p"] for f in p["files"]] != L.pack_files(pk):
         raise L.PackError(f"{p['base']}: files are not pack.json, the audio in puzzle order, then the backdrops, then the hidden pictures, each in collection order")
     if (p["kind"] == "event") != any("ev" in c for c in pk["cols"]):
         raise L.PackError(f"{p['base']}: kind and ev disagree")
+    if (p["kind"] == "verse") != ("vs" in pk):
+        raise L.PackError(f"{p['base']}: a verse pack, and only a verse pack, carries vs")
     for n, b in blobs.items():
         if n.endswith(".mp3"):
             L.check_mp3(b)
@@ -235,7 +239,7 @@ def main():
         base_cols, base_q = L.base_ids()
         for p in m["packs"]:
             check_pack_on_disk(p, base_cols, base_q)
-            print(f"  {p['base']}: {p['n']} puzzles ok")
+            print(f"  {p['base']}: {p['n']} {'stanzas' if p['kind'] == 'verse' else 'puzzles'} ok")
     except (L.PackError, OSError, ValueError, KeyError) as e:
         print(f"FAILED: {e}")
         ok = False
