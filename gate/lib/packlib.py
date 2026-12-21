@@ -36,6 +36,9 @@ MAX_BG = 20                   # backdrops in one pack
 # strength under the calendar's day tiles of a monthly event and uncovered one solved day at a time
 MAX_PIC_JPG = 240 * 1024
 PIC_W, PIC_H = 1400, 1000
+# An adventure's map picture (same file name, <collection id>.pic.jpg) is square: it covers the map screen whatever
+# its shape (phone portrait, tablet, landscape), cropped from the middle
+ADV_PIC_W, ADV_PIC_H = 1400, 1400
 MAX_PIC = 20                  # hidden pictures in one pack
 MAX_PACK = 24 * 1024 * 1024
 MAX_PACKS = 200
@@ -43,12 +46,28 @@ MAX_KEYS = 2          # content keys in the set at one time
 MAX_SIGS = 3          # signatures on one chain entry
 
 COL_REQ = {"id": str, "name": str, "en": str, "d": str, "ed": str, "beta": bool}
-COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool}
+COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool, "adv": dict}
 Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
 Q_OPT = {"fx": bool, "lad": bool}
 LIMITS = {"name": 40, "en": 40, "d": 120, "ed": 120, "cal": 240, "ecal": 240, "t": 200, "s": 160, "e": 400}
 # Weekly verses (src/verse.js) in a verse pack (kind "verse"): pack.json carries "vs" and no collections or puzzles,
 # and is the pack's only file. w (optional) ties a stanza to a week: that week's Sunday (UTC); several may share one.
+# Adventures (kind "adv"): one collection carries "adv": {"from": "MM-DD", "to": "MM-DD", "nodes": [...]}; the dates
+# (no year, both days included; from after to wraps over the new year) are when it is open. Node n (1..N, N <= 33)
+# is one puzzle of that collection; next lists the nodes it leads to (0..2, each higher than n; none: an end);
+# prize (optional) pays coins, gems, stars and/or genies (3 free letters each) once, on the route the player takes. Every node is reachable from
+# node 1, and at any number of steps from node 1 at most 3 nodes can be reached.
+ADV_MAX = 33
+ADV_WIDE = 3
+# Prize schema ("ps" in adv): the version of the prize rules an adventure is written for. ADV_PRIZES[v]: the kinds
+# that version knows and their highest amounts. To retire a kind or change what it gives: raise ADV_PS, add the new
+# version's list here, and in src/adv.js the same list (PRIZES) and the step that exchanges an old prize for a new one
+# (PRIZE_UP), so packs written for the old version keep working. Never reuse a retired kind's name. New packs are
+# always written for ADV_PS; a published pack for an older version still verifies.
+ADV_PS = 1
+ADV_PRIZES = {1: {"coins": 500, "gems": 20, "stars": 30, "genie": 3}}
+ADV_PRIZE = ADV_PRIZES[ADV_PS]
+MONTHDAY = re.compile(r"^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\Z")
 VS_REQ = {"id": str, "work": str, "by": str, "st": int, "src": str, "text": list}
 VS_OPT = {"w": str}
 VS_MAX = 520
@@ -157,6 +176,70 @@ def validate_verses(vs):
         ids.add(v["id"])
 
 
+def _monthday(s):
+    import datetime
+    if not isinstance(s, str) or not MONTHDAY.match(s):
+        return False
+    try:
+        datetime.date(2024, int(s[:2]), int(s[3:]))   # a leap year: 02-29 is a real day
+    except ValueError:
+        return False
+    return True
+
+
+def adv_depths(nodes):
+    """For each node number, every step count at which it can be reached from node 1."""
+    dep = {1: {0}}
+    for nd in nodes:
+        for x in nd["next"]:
+            dep.setdefault(x, set()).update(d + 1 for d in dep.get(nd["n"], ()))
+    return dep
+
+
+def validate_adv(a, col_id, qids, where):
+    """An adventure (the app's advCheck in src/adv.js). qids: the puzzle ids of its collection, in pack order."""
+    _fields(a, {"ps": int, "from": str, "to": str, "nodes": list}, {}, where, limits={})
+    known = ADV_PRIZES.get(a["ps"])
+    if not known:
+        raise PackError(f"{where}.ps: a prize schema this kit knows ({ADV_PS} now)")
+    if not _monthday(a["from"]) or not _monthday(a["to"]):
+        raise PackError(f"{where}: from and to are month-day, MM-DD")
+    nodes = a["nodes"]
+    if not 2 <= len(nodes) <= ADV_MAX:
+        raise PackError(f"{where}.nodes: 2..{ADV_MAX} nodes")
+    if len(nodes) != len(qids):
+        raise PackError(f"{where}.nodes: one node per puzzle of the collection ({len(qids)} puzzles)")
+    N, used = len(nodes), set()
+    for i, nd in enumerate(nodes):
+        w = f"{where}.nodes[{i}]"
+        _fields(nd, {"n": int, "q": str, "next": list}, {"prize": dict}, w, limits={})
+        if nd["n"] != i + 1:
+            raise PackError(f"{w}.n: nodes are numbered 1..{N} in order")
+        if nd["q"] not in qids or nd["q"] in used:
+            raise PackError(f"{w}.q: a puzzle of collection {col_id}, each used once")
+        used.add(nd["q"])
+        nx = nd["next"]
+        if (len(nx) > 2 or len(set(nx)) != len(nx)
+                or any(type(x) is not int or not nd["n"] < x <= N for x in nx)):
+            raise PackError(f"{w}.next: at most 2 different nodes, each numbered higher than {nd['n']} and at most {N}")
+        if "prize" in nd:
+            pz = nd["prize"]
+            _fields(pz, {}, {k: int for k in known}, f"{w}.prize", limits={})
+            if not pz or any(not 1 <= v <= known[k] for k, v in pz.items()):
+                raise PackError(f"{w}.prize: coins 1..500, gems 1..20, stars 1..30, genie 1..3 (any of them)")
+    dep = adv_depths(nodes)
+    lost = [n for n in range(2, N + 1) if n not in dep]
+    if lost:
+        raise PackError(f"{where}: nodes {lost} cannot be reached from node 1")
+    wide = {}
+    for n, ds in dep.items():
+        for d in ds:
+            wide.setdefault(d, set()).add(n)
+    for d, ns in sorted(wide.items()):
+        if len(ns) > ADV_WIDE:
+            raise PackError(f"{where}: {len(ns)} nodes {sorted(ns)} at {d} steps from node 1 (at most {ADV_WIDE})")
+
+
 def validate_pack(p, base_cols, base_q, warn=True):
     """p: parsed pack.json. base_cols/base_q: ids already in the game (built-in content). A verse pack has "vs" and no
     collections or puzzles; any other pack has no "vs"."""
@@ -185,6 +268,8 @@ def validate_pack(p, base_cols, base_q, warn=True):
             raise PackError(f"cols[{i}].bg: backdrop strength {BG_LO}..{BG_HI} (per cent)")
         if "pic" in c and c["pic"] is not True:
             raise PackError(f"cols[{i}].pic: true, or leave it out")
+        if "adv" in c and ("ev" in c or c["beta"] or not c.get("pic")):
+            raise PackError(f"cols[{i}].adv: an adventure is not an event or beta, and needs its map picture (pic: true)")
         cols[c["id"]] = c
     if not p["q"] or len(p["q"]) > 2000:
         raise PackError("q: 1..2000 puzzles")
@@ -204,6 +289,13 @@ def validate_pack(p, base_cols, base_q, warn=True):
         if not q["id"].startswith(q["c"] + "-"):
             raise PackError(f"q[{i}].id must start with its collection id")
         seen.add(q["id"])
+    advs = [c for c in cols.values() if "adv" in c]
+    if advs:
+        if len(p["cols"]) != 1:
+            raise PackError("an adventure pack carries exactly one collection, the adventure")
+        validate_adv(advs[0]["adv"], advs[0]["id"], [q["id"] for q in p["q"] if q["c"] == advs[0]["id"]], "cols[0].adv")
+        if any(q["c"] != advs[0]["id"] or q["id"] in base_q for q in p["q"]) or advs[0]["id"] in base_cols:
+            raise PackError("an adventure pack carries only the adventure's own new puzzles, in a new collection")
     for c in cols.values():
         n = sum(1 for q in p["q"] if q["c"] == c["id"])
         if "ev" in c:
@@ -288,9 +380,14 @@ def check_jpeg(b, size=(BG_SIZE, BG_SIZE), cap=MAX_JPG, what="backdrop"):
         raise PackError(f"{what}: must be {size[0]}x{size[1]} (it is {w}x{h})")
 
 
-def check_pic(b):
-    """A hidden picture: the same JPEG rules as a backdrop, PIC_W x PIC_H, at most MAX_PIC_JPG."""
-    check_jpeg(b, (PIC_W, PIC_H), MAX_PIC_JPG, "hidden picture")
+def pic_size(adv=False):
+    return (ADV_PIC_W, ADV_PIC_H) if adv else (PIC_W, PIC_H)
+
+
+def check_pic(b, adv=False):
+    """A hidden picture: the same JPEG rules as a backdrop, PIC_W x PIC_H (an adventure's map picture: ADV_PIC_W x
+    ADV_PIC_H), at most MAX_PIC_JPG."""
+    check_jpeg(b, pic_size(adv), MAX_PIC_JPG, "adventure map picture" if adv else "hidden picture")
 
 
 # The board's colours while a backdrop shows (src/style.css :root and .stage.hasbg, src/backdrop.js THEMES). Keep the

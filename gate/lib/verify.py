@@ -36,9 +36,9 @@ def check_manifest(m):
         L._fields(p, {"id": str, "v": int, "ts": str, "kind": str, "name": dict, "desc": dict, "n": int, "base": str,
                       "files": list}, {"ev": str}, "updates.packs[]")
         if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
-                or p["kind"] not in ("std", "event", "verse") or (p["kind"] == "event") != ("ev" in p)
+                or p["kind"] not in ("std", "event", "verse", "adv") or (p["kind"] == "event") != ("ev" in p)
                 or ("ev" in p and not L.EV.match(p["ev"])) or p["base"] != f"packs/{p['id']}-v{p['v']}/"
-                or not 1 <= p["n"] <= (L.VS_MAX if p["kind"] == "verse" else 2000)
+                or not 1 <= p["n"] <= (L.VS_MAX if p["kind"] == "verse" else L.ADV_MAX if p["kind"] == "adv" else 2000)
                 or (len(p["files"]) != 1 if p["kind"] == "verse"
                     else not p["n"] + 1 <= len(p["files"]) <= p["n"] + 1 + L.MAX_BG + L.MAX_PIC)):
             raise L.PackError(f"updates: pack entry {p.get('id')}")
@@ -85,13 +85,15 @@ def check_pack_on_disk(p, base_cols, base_q):
         raise L.PackError(f"{p['base']}: files are not pack.json, the audio in puzzle order, then the backdrops, then the hidden pictures, each in collection order")
     if (p["kind"] == "event") != any("ev" in c for c in pk["cols"]):
         raise L.PackError(f"{p['base']}: kind and ev disagree")
+    if (p["kind"] == "adv") != any("adv" in c for c in pk["cols"]):
+        raise L.PackError(f"{p['base']}: an adventure pack, and only an adventure pack, carries adv")
     if (p["kind"] == "verse") != ("vs" in pk):
         raise L.PackError(f"{p['base']}: a verse pack, and only a verse pack, carries vs")
     for n, b in blobs.items():
         if n.endswith(".mp3"):
             L.check_mp3(b)
         elif n.endswith(".pic.jpg"):
-            L.check_pic(b)
+            L.check_pic(b, any(c["id"] == n[:-8] and "adv" in c for c in pk["cols"]))
         elif n.endswith(".jpg"):
             L.check_jpeg(b)
     return pk
