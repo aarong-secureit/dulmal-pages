@@ -43,6 +43,7 @@ ADV_PIC_W, ADV_PIC_H = 1400, 1400
 MAX_PIC = 20                  # hidden pictures in one pack
 MAX_PACK = 48 * 1024 * 1024    # all of one pack's files together (the app refuses a list naming a bigger pack)
 MAX_PACKS = 200
+MAX_GONE = 2000   # ids a list may take down (the app's PK_MAXGONE)
 MAX_KEYS = 2          # content keys in the set at one time
 MAX_SIGS = 3          # signatures on one chain entry
 

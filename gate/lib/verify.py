@@ -32,6 +32,17 @@ def _epoch(ts):
     return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
 
 
+def real_ts(ts):
+    """The pattern and a real moment: 2099-99-99T99:99:99Z fits the pattern and is none (the app refuses it too)."""
+    if not isinstance(ts, str) or not L.TS.match(ts):
+        return False
+    try:
+        _epoch(ts)
+    except (ValueError, OverflowError):
+        return False
+    return True
+
+
 def check_manifest(m, ed=None):
     """updates.json payload, strict (same as the app's pkVerify). ed: the edition mark the reader expects. None is the
     Icelandic edition, whose list has no "ed" field at all (its payload is what it always was); "en" is the English
@@ -44,14 +55,25 @@ def check_manifest(m, ed=None):
         if ed is not None and m.get("ed") != ed:
             raise L.PackError(f"updates: this is not the {ed} edition's list: ed must be {ed!r}, "
                               + (f"it is {m['ed']!r}" if "ed" in m else "there is none (the Icelandic list?)"))
-    L._fields(m, {"format": int, "seq": int, "issued": str, "packs": list, **({"ed": str} if ed else {})}, {},
-              "updates", limits={})
-    if m["format"] != 1 or m["seq"] < 1 or not L.TS.match(m["issued"]) or len(m["packs"]) > L.MAX_PACKS:
+    L._fields(m, {"format": int, "seq": int, "issued": str, "packs": list, **({"ed": str} if ed else {})},
+              {"gone": list}, "updates", limits={})
+    # gone: content taken down, by id (a puzzle's, a collection's or a pack's). Not empty, no id twice, and never a
+    # pack the same list still carries.
+    if "gone" in m:
+        g = m["gone"]
+        if (not 1 <= len(g) <= L.MAX_GONE or len(set(map(str, g))) != len(g)
+                or not all(isinstance(x, str) and (L.CID.match(x) or L.QID.match(x)) for x in g)
+                or any(isinstance(p, dict) and p.get("id") in g for p in m["packs"])):
+            raise L.PackError("updates: gone is a list of 1 to 2000 different puzzle, collection or pack ids, "
+                              "none of them a pack this list carries")
+    if m["format"] != 1 or m["seq"] < 1 or not real_ts(m["issued"]) or len(m["packs"]) > L.MAX_PACKS:
         raise L.PackError("updates: format 1, seq >= 1, issued UTC, at most 200 packs")
     ids = set()
     for p in m["packs"]:
         L._fields(p, {"id": str, "v": int, "ts": str, "kind": str, "name": dict, "desc": dict, "n": int, "base": str,
-                      "files": list}, {"ev": str}, "updates.packs[]")
+                      "files": list}, {"ev": str, "core": bool}, "updates.packs[]")
+        if "core" in p and (p["core"] is not True or p["kind"] == "event"):
+            raise L.PackError(f"updates: pack entry {p.get('id')}: core is true or left out, never on a calendar")
         if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
                 or p["kind"] not in ("std", "event", "verse", "adv") or (p["kind"] == "event") != ("ev" in p)
                 or ("ev" in p and not L.EV.match(p["ev"])) or p["base"] != f"packs/{p['id']}-v{p['v']}/"

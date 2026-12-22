@@ -56,6 +56,9 @@ class Edition:
         self.UPDATES = self.PUB / "updates.json"
         self.PACKS = self.PUB / "packs"
         self.CATALOG = ROOT / "maintainer" / (f"catalog-{code}.json" if own else "catalog.json")
+        # content taken down: ids of puzzles, collections or packs no device may show any more (README, "Taking
+        # content down"); a JSON list, or no file
+        self.GONE = ROOT / "maintainer" / (f"gone-{code}.json" if own else "gone.json")
         self.flag = f" --ed {code}" if own else ""         # for messages that name the next command to run
 
 
