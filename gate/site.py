@@ -5,14 +5,14 @@
 
 The pages come from this repo (owner only, signed commits on main), never from the content repo. They may not
 touch what the app reads: a page whose path is already staged (keys.json, updates.json, release.json, a pack file)
-or that sits where content goes (packs/) is refused, and so is anything but a plain file of a known type, or a page
+or that sits where content goes (packs/, and en/: the English edition's list and packs) is refused, and so is anything but a plain file of a known type, or a page
 with a placeholder left in (__LIKE_THIS__). Exit 0 done, 3 refused, 2 usage.
 """
 import hashlib, json, re, sys
 from pathlib import Path
 
 TYPES = {".html", ".css", ".txt", ".svg", ".png", ".ico"}
-RESERVED = {"keys.json", "updates.json", "release.json", "site.json", "packs", "content"}
+RESERVED = {"keys.json", "updates.json", "release.json", "site.json", "packs", "content", "en"}
 PLACEHOLDER = re.compile(rb"__[A-Z][A-Z0-9_]*__")
 
 

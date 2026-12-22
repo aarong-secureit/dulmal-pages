@@ -13,6 +13,14 @@ symlinks never touch the bytes). Then, as the app would, from the app's built-in
   4. every listed pack file has its listed size and SHA-256, pack.json passes the strict check, MP3s their header.
 Only what the signed list names is staged into SITE, with release.json (the commit, so the next run can check the
 branch moved forward). Exit 0 staged, 3 refused, 2 usage or the live site could not be read.
+
+The English edition. When the commit has en/updates.json, steps 3 and 4 run for it too, as an English device would
+(the same key chain; pins/app/en/ for its built-in ids): its payload must carry "ed": "en", its seq must be higher
+than the live en/updates.json's (its own count, apart from the Icelandic one), and every file it lists under
+en/packs/ must match. It and those files are then staged as well. The Icelandic list must carry no "ed", so neither
+list passes at the other's address. A bad English list refuses the whole release, the Icelandic part included, and
+an English list that is live is never withdrawn (a commit without it is refused), or its seq could start again.
+A commit with no en/updates.json, on a site that has none, is handled exactly as before there were editions.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
@@ -84,16 +92,17 @@ def main():
         # what the checks read besides the content: the app's keys and built-in ids, from the gate's own pins
         (root / "maintainer").mkdir()
         shutil.copy(Path(o.pins) / "app" / "app-keys.json", root / "maintainer" / "app-keys.json")
-        (root / "src" / "content").mkdir(parents=True)
-        for n in ("collections.json", "puzzles.json"):
+        (root / "src" / "content" / "en").mkdir(parents=True)
+        for n in ("collections.json", "puzzles.json", "en/collections.json", "en/puzzles.json"):
             shutil.copy(Path(o.pins) / "app" / n, root / "src" / "content" / n)
         os.environ["DULMAL_ROOT"] = str(root)
         os.environ["DULMAL_KEYS"] = str(root / "no-private-keys-here")
         sys.path.insert(0, str(HERE / "lib"))
         import packlib as L
+        import paths as P
         import verify as V
 
-        live = {n: read_live(o.live, n) for n in ("keys.json", "updates.json", "release.json")}
+        live = {n: read_live(o.live, n) for n in ("keys.json", "updates.json", "release.json", "en/updates.json")}
         if live["release.json"] is None and not o.first:
             print("the live site has no release.json: for the very first publish run with --first")
             return 2
@@ -127,18 +136,35 @@ def main():
             if why or dev.kids() != c.kids():
                 refuse(f"a device at the live chain would not reach the same keys: {why or dev.kids()}")
 
-            up = json.loads((content / "updates.json").read_bytes())
-            m = c.accept_updates(up, now)
-            if live["updates.json"] is not None:
-                old = json.loads(live["updates.json"])
-                old_seq = json.loads(L.b64d(old["payload"]))["seq"]
-                same = (content / "updates.json").read_bytes() == live["updates.json"]
-                if not same and m["seq"] <= old_seq:
-                    refuse(f"updates.json seq {m['seq']} is not higher than the live {old_seq}")
-            print(f"updates.json: seq {m['seq']}, signed by {up['kid']}, {len(m['packs'])} packs")
-            base_cols, base_q = L.base_ids()
-            for p in m["packs"]:
-                V.check_pack_on_disk(p, base_cols, base_q)
+            def edition(E, dev):
+                """One edition's list as a device of that edition (dev) takes it, forward from the live one, and
+                every pack file it names. Returns the list's payload."""
+                name = E.sub + "updates.json"
+                raw = (content / name).read_bytes()
+                up = json.loads(raw)
+                m = dev.accept_updates(up, now)
+                if live[name] is not None:
+                    old_seq = json.loads(L.b64d(json.loads(live[name])["payload"]))["seq"]
+                    if raw != live[name] and m["seq"] <= old_seq:
+                        refuse(f"{name} seq {m['seq']} is not higher than the live {old_seq}")
+                print(f"{name}: seq {m['seq']}, signed by {up['kid']}, {len(m['packs'])} packs")
+                base_cols, base_q = L.base_ids(E)
+                for p in m["packs"]:
+                    V.check_pack_on_disk(p, base_cols, base_q, E)
+                return m
+
+            m = edition(P.IS, c)
+            m_en = None
+            if (content / "en" / "updates.json").exists():
+                en = V.Client(app, P.EN.mark)     # an English device: the same chain, its own list and seq
+                en.apply_chain(new_chain, now)
+                try:
+                    m_en = edition(P.EN, en)
+                except (L.PackError, ValueError, KeyError, TypeError, OSError) as e:
+                    refuse(f"the English edition (en/): {e}")
+            elif live["en/updates.json"] is not None:
+                refuse("en/updates.json is live but not in this commit: an edition's list is never withdrawn "
+                       "(to take its packs away, publish a list without them)")
         except (L.PackError, ValueError, KeyError, TypeError, OSError) as e:
             refuse(str(e))
 
@@ -148,11 +174,14 @@ def main():
         out.mkdir(parents=True)
         names = ["updates.json"] + (["keys.json"] if (content / "keys.json").exists() else [])
         names += [p["base"] + f["p"] for p in m["packs"] for f in p["files"]]
+        if m_en is not None:                    # the English list and its packs, one folder down
+            names += ["en/updates.json"] + ["en/" + p["base"] + f["p"] for p in m_en["packs"] for f in p["files"]]
         for n in names:
             (out / n).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(content / n, out / n)
         (out / "release.json").write_text(json.dumps(
-            {"format": 1, "commit": o.commit, "seq": m["seq"], "keys": len(new_chain), "at": now}) + "\n")
+            {"format": 1, "commit": o.commit, "seq": m["seq"], **({"en_seq": m_en["seq"]} if m_en is not None else {}),
+             "keys": len(new_chain), "at": now}) + "\n")
         skipped = sorted(str(p.relative_to(content)) for p in content.rglob("*") if p.is_file())
         skipped = [s for s in skipped if s not in names]
         print(f"staged {len(names)} files" + (f"; not published (not in the signed list): {', '.join(skipped[:10])}"

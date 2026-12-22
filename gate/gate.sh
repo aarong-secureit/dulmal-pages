@@ -5,7 +5,7 @@
 #   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first] [--site DIR]
 #
 #   DIR     a fresh clone of the content repo (origin/<branch> is what would go live)
-#   pins    this repo's pins/: who may release or write (SSH keys), the app's keys and built-in ids
+#   pins    this repo's pins/: who may release or write (SSH keys), the app's keys and built-in ids (both editions)
 #   live    the live site: its release.json says which content commit runs now
 #   site    this repo's own static pages (privacy policy, support), staged beside the content by gate/site.py.
 #           When only they changed (the content commit is the live one), the live commit is staged again with
@@ -19,7 +19,8 @@
 #      it was made on GitHub: its author e-mail is whatever the maker set, so it counts as unsigned. A releaser
 #      merges a pull request on their own machine (git merge --no-ff -S) and pushes;
 #   3. the branch moved FORWARD: the live commit is on the new tip's first-parent history;
-#   4. the content passes check.py: what the app would accept, keys.json only grows, updates.json seq goes up.
+#   4. the content passes check.py: what the app would accept, keys.json only grows, updates.json seq goes up;
+#      the same for the English edition's list and packs under en/, when the content has them.
 # Exit 0: staged in --out, deploy it. 10: nothing new. 3: refused. 2: usage, or something could not be read.
 set -euo pipefail
 
@@ -45,7 +46,7 @@ mkdir -p "$(dirname "$OUT")"; OUT="$(cd "$(dirname "$OUT")" && pwd)/$(basename "
 # config, no SSH agent, and every setting that matters is given on the command line (it beats repo config).
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 unset SSH_AUTH_SOCK GIT_DIR GIT_WORK_TREE
-for f in allowed_signers app/app-keys.json app/collections.json app/puzzles.json; do
+for f in allowed_signers app/app-keys.json app/collections.json app/puzzles.json app/en/collections.json app/en/puzzles.json; do
   [[ -r "$PINS/$f" ]] || { echo "pins missing: $PINS/$f" >&2; exit 2; }
 done
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

@@ -16,7 +16,8 @@ CID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}\Z")
 QID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 TS = re.compile(r"^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")   # UTC, second precision; compared as strings
 EV = re.compile(r"^20\d\d-(0[1-9]|1[0-2])\Z")
-# Puzzle text: Icelandic and plain Latin letters, digits, spaces and ordinary punctuation only
+# Puzzle text: Icelandic and plain Latin letters, digits, spaces and ordinary punctuation only. The same rule serves
+# both editions, as the app's one PTXT does (src/packs.js): English text is plain Latin letters, which it takes.
 LETTERS = "A-Za-zÁÐÉÍÓÚÝÞÆÖáðéíóúýþæö"
 TXT = re.compile(rf"^[{LETTERS}0-9 .,;:!?\-–—()„“”\"'’…]+\Z")
 PLAIN = re.compile(r"^[^\x00-\x1f\x7f<>]*\Z")      # other text: no control characters, no angle brackets
@@ -31,16 +32,16 @@ MAX_MP3 = 400 * 1024
 MAX_JPG = 200 * 1024
 BG_SIZE = 1080
 BG_LO, BG_HI = 5, 40          # bg: the strength asked for, in per cent
-MAX_BG = 20                   # backdrops in one pack
+MAX_BG = 64                   # backdrops in one pack
 # Hidden pictures (src/backdrop.js): one JPEG per collection with "pic": true, exactly PIC_W x PIC_H, shown at full
 # strength under the calendar's day tiles of a monthly event and uncovered one solved day at a time
 MAX_PIC_JPG = 240 * 1024
 PIC_W, PIC_H = 1400, 1000
 # An adventure's map picture (same file name, <collection id>.pic.jpg) is square: it covers the map screen whatever
-# its shape (phone portrait, tablet, landscape), cropped from the middle
+# its shape, held by its lower left corner (an upright phone shows the left half, one on its side the bottom half)
 ADV_PIC_W, ADV_PIC_H = 1400, 1400
 MAX_PIC = 20                  # hidden pictures in one pack
-MAX_PACK = 24 * 1024 * 1024
+MAX_PACK = 48 * 1024 * 1024    # all of one pack's files together (the app refuses a list naming a bigger pack)
 MAX_PACKS = 200
 MAX_KEYS = 2          # content keys in the set at one time
 MAX_SIGS = 3          # signatures on one chain entry
@@ -110,12 +111,15 @@ def _ids_in(v):
     return set()
 
 
-def base_ids():
-    """Collection and puzzle ids built into the app, from src/content/*.json."""
-    if not (P.BASE_COLS.exists() and P.BASE_Q.exists()):
-        raise PackError(f"no built-in content ids: {P.BASE_COLS} and {P.BASE_Q} are missing")
-    cols = _ids_in(json.loads(P.BASE_COLS.read_text(encoding="utf-8")))
-    q = _ids_in(json.loads(P.BASE_Q.read_text(encoding="utf-8")))
+def base_ids(E=None):
+    """Collection and puzzle ids built into one edition of the app (paths.Edition; none given: the Icelandic one),
+    from src/content/*.json, or src/content/en/*.json for the English edition. Each edition has its own: a pack is
+    checked against the built-in content of the edition whose list carries it."""
+    E = E or P.IS
+    if not (E.BASE_COLS.exists() and E.BASE_Q.exists()):
+        raise PackError(f"no built-in content ids: {E.BASE_COLS} and {E.BASE_Q} are missing")
+    cols = _ids_in(json.loads(E.BASE_COLS.read_text(encoding="utf-8")))
+    q = _ids_in(json.loads(E.BASE_Q.read_text(encoding="utf-8")))
     cols = {c for c in cols if CID.match(c)}
     q = {x for x in q if QID.match(x)}
     if not cols:

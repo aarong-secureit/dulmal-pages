@@ -1,0 +1,32 @@
+[
+ {
+  "id": "a65b3e55-a1c3-4d92-afa3-630e3600dd42",
+  "c": "a65b3e55-a1c3-4d92",
+  "fx": 1,
+  "tip": "num",
+  "giv": "ONDRI",
+  "t": "Good morning.",
+  "s": "Greeting",
+  "e": "Góðan daginn."
+ },
+ {
+  "id": "a65b3e55-a1c3-4d92-9149-c0a802607f6c",
+  "c": "a65b3e55-a1c3-4d92",
+  "fx": 1,
+  "tip": "coin",
+  "giv": "HNOU",
+  "t": "Thank you.",
+  "s": "Courtesy",
+  "e": "Takk fyrir."
+ },
+ {
+  "id": "a65b3e55-a1c3-4d92-9079-4c270b3969a6",
+  "c": "a65b3e55-a1c3-4d92",
+  "fx": 1,
+  "tip": "life",
+  "giv": "NITOMU",
+  "t": "Nice to meet you.",
+  "s": "Greeting",
+  "e": "Gaman að kynnast þér."
+ }
+]

@@ -2,6 +2,12 @@
 keys, updates.json with the resulting key set, then every listed pack file (size, SHA-256, pack.json, MP3 header).
 
   python3 -I verify.py              # public/content/ as it stands; exit 1 on any failure
+  python3 -I verify.py --ed en      # one edition only (is: Icelandic, en: English)
+
+Without --ed both editions are checked: the Icelandic list public/content/updates.json, which must be there, and the
+English list public/content/en/updates.json if it is there. Each list is read as a device of its own edition reads it
+(the edition mark "ed" in the signed payload, README.md "Client rules"), so a list sitting at the other edition's
+address fails here.
 
 The Client class is a reference model of the app's rules (README.md "Client rules"), state included: the
 self-test drives it through rotation, gaps, forged entries, root resets and stale devices. It is not the app's code.
@@ -26,9 +32,20 @@ def _epoch(ts):
     return calendar.timegm(time.strptime(ts, "%Y-%m-%dT%H:%M:%SZ"))
 
 
-def check_manifest(m):
-    """updates.json payload, strict (same as the app's pkVerify)."""
-    L._fields(m, {"format": int, "seq": int, "issued": str, "packs": list}, {}, "updates")
+def check_manifest(m, ed=None):
+    """updates.json payload, strict (same as the app's pkVerify). ed: the edition mark the reader expects. None is the
+    Icelandic edition, whose list has no "ed" field at all (its payload is what it always was); "en" is the English
+    edition, whose list must carry "ed": "en". Anything else refuses the whole list: this is what stops a validly
+    signed list of one edition from being served at the other's address."""
+    if isinstance(m, dict):
+        if ed is None and "ed" in m:
+            raise L.PackError(f"updates: this list is marked for another edition (ed {m['ed']!r}); "
+                              "the Icelandic list carries no ed")
+        if ed is not None and m.get("ed") != ed:
+            raise L.PackError(f"updates: this is not the {ed} edition's list: ed must be {ed!r}, "
+                              + (f"it is {m['ed']!r}" if "ed" in m else "there is none (the Icelandic list?)"))
+    L._fields(m, {"format": int, "seq": int, "issued": str, "packs": list, **({"ed": str} if ed else {})}, {},
+              "updates", limits={})
     if m["format"] != 1 or m["seq"] < 1 or not L.TS.match(m["issued"]) or len(m["packs"]) > L.MAX_PACKS:
         raise L.PackError("updates: format 1, seq >= 1, issued UTC, at most 200 packs")
     ids = set()
@@ -61,13 +78,16 @@ def check_manifest(m):
             if not ok:
                 raise L.PackError(f"{p['id']}.files[{i}]")
             names.add(f["p"])
+        if sum(f["size"] for f in p["files"]) > L.MAX_PACK:
+            raise L.PackError(f"{p['id']}: the pack's files together are over {L.MAX_PACK // (1024 * 1024)} MB")
         ids.add(p["id"])
     return m
 
 
-def check_pack_on_disk(p, base_cols, base_q):
-    """One manifest entry against the files in public/content/<base> (what the app downloads)."""
-    d = P.PUB / p["base"]
+def check_pack_on_disk(p, base_cols, base_q, E=None):
+    """One manifest entry against the files in public/content/<base> (what the app downloads); for the English
+    edition (E, a paths.Edition) public/content/en/<base>."""
+    d = (E or P.IS).PUB / p["base"]
     on_disk = sorted(f.name for f in d.iterdir()) if d.is_dir() else []
     if on_disk != sorted(f["p"] for f in p["files"]):
         raise L.PackError(f"{p['base']}: files on disk do not match the list")
@@ -104,9 +124,13 @@ def pack_fingerprint(p):
 
 
 class Client:
-    """State a device keeps (README "Client rules"). app: {"roots": {rN: "ssh-ed25519 …"}, "genesis": {"seq", "keys"}}."""
+    """State a device keeps (README "Client rules"). app: {"roots": {rN: "ssh-ed25519 …"}, "genesis": {"seq", "keys"}}.
+    ed: the edition this device runs, as the mark its list must carry (None: Icelandic, no mark; "en": English). A
+    device reads one edition's list only, so its seq floor and accepted list are that edition's: the two editions
+    count their seq apart, and a device that holds both keeps one such state for each."""
 
-    def __init__(self, app):
+    def __init__(self, app, ed=None):
+        self.ed = ed
         self.roots = dict(app["roots"])
         self.seq = app["genesis"]["seq"]
         self.rseq = app["genesis"]["rseq"]   # seq of the last root set applied
@@ -189,7 +213,7 @@ class Client:
         pay = L.b64d(env["payload"])
         if not L.verify(pay, L.b64d(env["sig"]), cur[env["kid"]]):
             raise L.PackError("updates.json: signature does not verify")
-        m = check_manifest(json.loads(pay.decode("utf-8")))
+        m = check_manifest(json.loads(pay.decode("utf-8")), self.ed)
         if m["seq"] < self.useq:
             raise L.PackError(f"updates: seq {m['seq']} is lower than {self.useq} (rollback)")
         if m["seq"] == self.useq and self.upay is not None and env["payload"] != self.upay:
@@ -212,12 +236,37 @@ class Client:
         self.installed[pack_id] = pack_fingerprint(p)
 
 
-def main():
+def check_edition(E, app, chain, now, show_keys):
+    """One edition's list and every pack it names, as a device of that edition takes them. Raises on any failure."""
+    c = Client(app, E.mark)
+    n, why = c.apply_chain(chain, now)
+    if show_keys:
+        print(f"keys.json: {len(chain)} entries, {n} applied from genesis seq {app['genesis']['seq']}; "
+              f"key set {c.kids()} at seq {c.seq}, rseq {c.rseq}")
+    if why:
+        raise L.PackError(f"keys.json stops: {why}")
+    if not E.UPDATES.exists():
+        raise L.PackError(f"{E.UPDATES.relative_to(P.ROOT)} missing: run sign_updates.py{E.flag}")
+    env = L.read_json(E.UPDATES)
+    m = c.accept_updates(env, now)
+    print(f"{E.sub}updates.json: seq {m['seq']}, signed by {env['kid']}, {len(m['packs'])} packs"
+          + (f" ({E.name} edition, ed {m['ed']!r})" if E.mark else ""))
+    base_cols, base_q = L.base_ids(E)
+    for p in m["packs"]:
+        check_pack_on_disk(p, base_cols, base_q, E)
+        print(f"  {E.sub}{p['base']}: {p['n']} {'stanzas' if p['kind'] == 'verse' else 'puzzles'} ok")
+
+
+def main(a=()):
+    only, rest = P.pop_ed(a, default=None)
+    if rest:
+        sys.exit(__doc__)
     ok = True
     now = now_ts()
+    # No --ed: the Icelandic list, which must be there, and the English one once it exists
+    editions = [only] if only else [P.IS] + ([P.EN] if P.EN.UPDATES.exists() else [])
     try:
         app = L.load_app_keys()
-        c = Client(app)
         ref = P.ROOT / "src" / "keys.js"          # where the app keeps ROOTS and GENESIS
         if ref.exists():
             import re
@@ -235,25 +284,18 @@ def main():
                 print(f"warning: src/keys.js and app-keys.json differ ({', '.join(miss) or 'epoch/seq/rseq'}): "
                       "app-keys.json must match the app players run")
         chain = L.read_chain(P.KEYCHAIN)
-        n, why = c.apply_chain(chain, now)
-        print(f"keys.json: {len(chain)} entries, {n} applied from genesis seq {app['genesis']['seq']}; "
-              f"key set {c.kids()} at seq {c.seq}, rseq {c.rseq}")
-        if why:
-            raise L.PackError(f"keys.json stops: {why}")
-        if not P.UPDATES.exists():
-            raise L.PackError(f"{P.UPDATES.relative_to(P.ROOT)} missing: run sign_updates.py")
-        m = c.accept_updates(L.read_json(P.UPDATES), now)
-        print(f"updates.json: seq {m['seq']}, signed by {L.read_json(P.UPDATES)['kid']}, {len(m['packs'])} packs")
-        base_cols, base_q = L.base_ids()
-        for p in m["packs"]:
-            check_pack_on_disk(p, base_cols, base_q)
-            print(f"  {p['base']}: {p['n']} {'stanzas' if p['kind'] == 'verse' else 'puzzles'} ok")
     except (L.PackError, OSError, ValueError, KeyError) as e:
         print(f"FAILED: {e}")
-        ok = False
+        editions, ok = [], False
+    for i, E in enumerate(editions):              # one edition failing does not hide the other's result
+        try:
+            check_edition(E, app, chain, now, i == 0)
+        except (L.PackError, OSError, ValueError, KeyError) as e:
+            print(f"FAILED{f' ({E.name} edition)' if E.mark else ''}: {e}")
+            ok = False
     print("all checks passed" if ok else "do not publish")
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
