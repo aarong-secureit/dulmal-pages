@@ -28,5 +28,15 @@
   "t": "Nice to meet you.",
   "s": "Greeting",
   "e": "Gaman að kynnast þér."
+ },
+ {
+  "id": "a65b3e55-a1c3-4d92-addf-83508340d287",
+  "c": "a65b3e55-a1c3-4d92",
+  "fx": 1,
+  "tip": "hold",
+  "giv": "GSTW",
+  "t": "How’s it going?",
+  "s": "Greeting",
+  "e": "Hvað segirðu gott?"
  }
 ]
