@@ -50,7 +50,9 @@ MAX_SIGS = 3          # signatures on one chain entry
 COL_REQ = {"id": str, "name": str, "en": str, "d": str, "ed": str, "beta": bool}
 COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool, "adv": dict}
 Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
-Q_OPT = {"fx": bool, "lad": bool}
+Q_OPT = {"fx": bool, "lad": bool, "on": str, "hol": dict}
+# The day a calendar's puzzle belongs to: the forms the app's src/holiday.js reads (README, "Holidays")
+ON = re.compile(r"^(?:(?:[1-9]|[12][0-9]|3[01])|(?:mon|tue|wed|thu|fri|sat|sun)@(?:[1-9]|[12][0-9]|3[01])|(?:easter|advent|solstice|equinox)(?:[+-][1-9][0-9]?)?|20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?: 20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])){0,29})\Z")
 LIMITS = {"name": 40, "en": 40, "d": 120, "ed": 120, "cal": 240, "ecal": 240, "t": 200, "s": 160, "e": 400}
 # Weekly verses (src/verse.js) in a verse pack (kind "verse"): pack.json carries "vs" and no collections or puzzles,
 # and is the pack's only file. w (optional) ties a stanza to a week: that week's Sunday (UTC); several may share one.
@@ -287,6 +289,12 @@ def validate_pack(p, base_cols, base_q, warn=True):
             raise PackError(f"q[{i}].id: bad or duplicate")
         if not CID.match(q["c"]):
             raise PackError(f"q[{i}].c")
+        if "on" in q and (not ON.match(q["on"]) or q.get("fx") or "ev" not in cols.get(q["c"], {})):
+            raise PackError(f"q[{i}].on: the rule for its day (README: Holidays), only in a calendar and never beside fx")
+        if "hol" in q:
+            _fields(q["hol"], {"is": str, "en": str}, {}, f"q[{i}].hol", {"is": 40, "en": 40})
+            if "ev" not in cols.get(q["c"], {}):
+                raise PackError(f"q[{i}].hol: only in a calendar")
         if q["c"] not in cols and warn:
             # The game still takes it if that collection is already there, and skips it if not; warn the author
             print(f"warning: q[{i}] ({q['id']}): collection {q['c']} is not in this pack's cols"
@@ -305,8 +313,8 @@ def validate_pack(p, base_cols, base_q, warn=True):
         n = sum(1 for q in p["q"] if q["c"] == c["id"])
         if "ev" in c:
             y, m = map(int, c["ev"].split("-"))
-            if n != calendar.monthrange(y, m)[1]:
-                raise PackError(f"event {c['ev']} needs one puzzle per day")
+            if n != calendar.monthrange(2028, m)[1]:   # a leap year: it comes back every year, so February's has 29
+                raise PackError(f"event {c['ev']} needs one puzzle per day (February: 29)")
     return p
 
 
