@@ -1,8 +1,8 @@
 [
  {"id":"4221d513-1784-485d-9927-d78270e3ad2c","c":"4221d513-1784-485d","fx":1,"tip":"num","giv":"ÓNIDÐ","t":"Góðan daginn.","s":"Kveðja","e":"Good day. (Hello.)"},
  {"id":"4221d513-1784-485d-823f-59bde4040adb","c":"4221d513-1784-485d","fx":1,"tip":"coin","giv":"IRKF","t":"Takk fyrir.","s":"Kurteisi","e":"Thank you."},
- {"id":"4221d513-1784-485d-aa84-9af8c2e86b4d","c":"4221d513-1784-485d","fx":1,"tip":"life","giv":"MNÐKSTÉR","t":"Gaman að kynnast þér.","s":"Kveðja","e":"Nice to meet you."},
- {"id":"4221d513-1784-485d-bf23-3608e49a2f44","c":"4221d513-1784-485d","fx":1,"tip":"hold","giv":"GSVIUE","t":"Hvað segirðu gott?","s":"Kveðja","e":"How’s it going? (Literally: what good do you say?)"},
+ {"id":"4221d513-1784-485d-aa84-9af8c2e86b4d","c":"4221d513-1784-485d","fx":1,"tip":"life","giv":"MNÐKSTÉRY","t":"Gaman að kynnast þér.","s":"Kveðja","e":"Nice to meet you."},
+ {"id":"4221d513-1784-485d-bf23-3608e49a2f44","c":"4221d513-1784-485d","fx":1,"tip":"hold","giv":"GSVIUEHR","t":"Hvað segirðu gott?","s":"Kveðja","e":"How’s it going? (Literally: what good do you say?)"},
  {"id":"3c8043f1-1684-49ad-b0fc-a4b08959af73","sk":"m1","c":"3c8043f1-1684-49ad","t":"Æfingin skapar meistarann.","s":"Íslenskur málsháttur","e":"Practice makes the master."},
  {"id":"3c8043f1-1684-49ad-95d4-45f59b4bb71a","sk":"m2","c":"3c8043f1-1684-49ad","t":"Margur er knár þótt hann sé smár.","s":"Íslenskur málsháttur","e":"Many a one is strong though small."},
  {"id":"3c8043f1-1684-49ad-9359-194ca8db6f7b","sk":"m3","c":"3c8043f1-1684-49ad","t":"Sjaldan er ein báran stök.","s":"Íslenskur málsháttur","e":"Seldom does one wave come alone. (Troubles come together.)"},
