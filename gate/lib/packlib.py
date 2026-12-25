@@ -53,7 +53,8 @@ Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
 Q_OPT = {"fx": bool, "lad": bool, "on": str, "hol": dict}
 # The day a calendar's puzzle belongs to: the forms the app's src/holiday.js reads (README, "Holidays")
 ON = re.compile(r"^(?:(?:[1-9]|[12][0-9]|3[01])|(?:mon|tue|wed|thu|fri|sat|sun)@(?:[1-9]|[12][0-9]|3[01])|(?:easter|advent|solstice|equinox)(?:[+-][1-9][0-9]?)?|20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?: 20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])){0,29})\Z")
-LIMITS = {"name": 40, "en": 40, "d": 120, "ed": 120, "cal": 240, "ecal": 240, "t": 200, "s": 160, "e": 400}
+MAX_SPOTS = 200   # letters in one puzzle, spots to fill: the longest a quote may be (content-src/en/README.md)
+LIMITS = {"name": 40, "en": 40, "d": 120, "ed": 120, "cal": 240, "ecal": 240, "t": 320, "s": 500, "e": 400}
 # Weekly verses (src/verse.js) in a verse pack (kind "verse"): pack.json carries "vs" and no collections or puzzles,
 # and is the pack's only file. w (optional) ties a stanza to a week: that week's Sunday (UTC); several may share one.
 # Adventures (kind "adv"): one collection carries "adv": {"from": "MM-DD", "to": "MM-DD", "nodes": [...]}; the dates
@@ -283,6 +284,12 @@ def validate_pack(p, base_cols, base_q, warn=True):
     seen = set()
     for i, q in enumerate(p["q"]):
         _fields(q, Q_REQ, Q_OPT, f"q[{i}]")
+        # s: the source, then an interesting fact, then that in the helping language, with | between (README, "pack.json")
+        sp = q["s"].split("|")
+        if len(sp) > 3 or not all(x.strip() for x in sp) or len(sp[0].strip()) > 160:
+            raise PackError(f"q[{i}].s: a source of at most 160 characters, and at most two more parts after |, none empty")
+        if len(re.findall(f"[{LETTERS}]", q["t"])) > MAX_SPOTS:
+            raise PackError(f"q[{i}].t: more than {MAX_SPOTS} letters")
         if not TXT.match(q["t"]) or not re.search(f"[{LETTERS}]", q["t"]):
             raise PackError(f"q[{i}].t: letters and ordinary punctuation only")
         if not QID.match(q["id"]) or q["id"] in seen:   # an id already in the game replaces that puzzle (newest wins)
