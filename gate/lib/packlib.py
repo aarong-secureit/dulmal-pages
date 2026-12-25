@@ -16,10 +16,12 @@ CID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}\Z")
 QID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 TS = re.compile(r"^20\d\d-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")   # UTC, second precision; compared as strings
 EV = re.compile(r"^20\d\d-(0[1-9]|1[0-2])\Z")
-# Puzzle text: Icelandic and plain Latin letters, digits, spaces and ordinary punctuation only. The same rule serves
-# both editions, as the app's one PTXT does (src/packs.js): English text is plain Latin letters, which it takes.
+# Puzzle text: Latin letters with their accents, digits, spaces and ordinary signs only; no other alphabets, whose letters can pass for
+# ours. The same rule serves both editions, as the app's one PTXT does (src/packs.js). LETTERS are those that can be spots to find; any
+# other letter has no key and the game fills it in from the start. Apps up to 0.2.10 refuse a pack that holds one of LATIN or ‘°%&/+.
 LETTERS = "A-Za-zÁÐÉÍÓÚÝÞÆÖáðéíóúýþæö"
-TXT = re.compile(rf"^[{LETTERS}0-9 .,;:!?\-–—()„“”\"'’…]+\Z")
+LATIN = "À-ÖØ-öø-žǍ-ǜȘ-țḀ-ỿʻʼ"
+TXT = re.compile(rf"^[{LETTERS}{LATIN}0-9 .,;:!?\-–—()„“”\"'‘’…°%&/+]+\Z")
 PLAIN = re.compile(r"^[^\x00-\x1f\x7f<>]*\Z")      # other text: no control characters, no angle brackets
 HEX64 = re.compile(r"^[0-9a-f]{64}\Z")
 B64 = re.compile(r"^[A-Za-z0-9+/]*={0,2}\Z")
