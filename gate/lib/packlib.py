@@ -43,8 +43,13 @@ PIC_W, PIC_H = 1400, 1000
 # its shape, held by its lower left corner (an upright phone shows the left half, one on its side the bottom half)
 ADV_PIC_W, ADV_PIC_H = 1400, 1400
 MAX_PIC = 20                  # hidden pictures in one pack
+# A pack's own picture (src/cm.js): a small JPEG behind the pack's square in the content manager, under a dark veil and the pack's name.
+# It is no file of the pack: the signed list names it (cover) and it is served as covers/<pack id>-<start of its SHA-256>.jpg
+MAX_COVER = 40 * 1024
+COVER_W, COVER_H = 480, 360
 MAX_PACK = 48 * 1024 * 1024    # all of one pack's files together (the app refuses a list naming a bigger pack)
 MAX_PACKS = 200
+FEB_DAYS = 30        # puzzles in February's calendar: whatever a phone's calendar may show
 MAX_GONE = 2000   # ids a list may take down (the app's PK_MAXGONE)
 MAX_KEYS = 2          # content keys in the set at one time
 MAX_SIGS = 3          # signatures on one chain entry
@@ -322,9 +327,14 @@ def validate_pack(p, base_cols, base_q, warn=True):
         n = sum(1 for q in p["q"] if q["c"] == c["id"])
         if "ev" in c:
             y, m = map(int, c["ev"].split("-"))
-            if n != calendar.monthrange(2028, m)[1]:   # a leap year: it comes back every year, so February's has 29
-                raise PackError(f"event {c['ev']} needs one puzzle per day (February: 29)")
+            if n != calendar.monthrange(2028, m)[1] and not (m == 2 and n == FEB_DAYS):
+                raise PackError(f"event {c['ev']} needs one puzzle per day (February: {FEB_DAYS}; 29 in packs from before 2026-12-27)")
     return p
+
+
+def cal_year(ev):
+    """"A" or "B": the year a calendar is for (README, "Year A and Year B"). Odd years are A, even ones B."""
+    return "A" if int(ev[:4]) % 2 else "B"
 
 
 def jslen(s):
@@ -410,6 +420,16 @@ def check_pic(b, adv=False):
     """A hidden picture: the same JPEG rules as a backdrop, PIC_W x PIC_H (an adventure's map picture: ADV_PIC_W x
     ADV_PIC_H), at most MAX_PIC_JPG."""
     check_jpeg(b, pic_size(adv), MAX_PIC_JPG, "adventure map picture" if adv else "hidden picture")
+
+
+def cover_file(pid, sha):
+    """Where a pack's picture is served, under the edition's content folder. A new picture is a new name."""
+    return f"covers/{pid}-{sha[:16]}.jpg"
+
+
+def check_cover(b):
+    """A pack's picture: the same JPEG rules as a backdrop, COVER_W x COVER_H, at most MAX_COVER."""
+    check_jpeg(b, (COVER_W, COVER_H), MAX_COVER, "pack picture")
 
 
 # The board's colours while a backdrop shows (src/style.css :root and .stage.hasbg, src/backdrop.js THEMES). Keep the

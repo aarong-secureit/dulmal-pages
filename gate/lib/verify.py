@@ -71,7 +71,14 @@ def check_manifest(m, ed=None):
     ids = set()
     for p in m["packs"]:
         L._fields(p, {"id": str, "v": int, "ts": str, "kind": str, "name": dict, "desc": dict, "n": int, "base": str,
-                      "files": list}, {"ev": str, "core": bool}, "updates.packs[]")
+                      "files": list}, {"ev": str, "core": bool, "soon": str, "cover": dict}, "updates.packs[]")
+        # soon: not to be installed before this moment (UTC). cover: the pack's own picture in the content manager
+        if "soon" in p and not real_ts(p["soon"]):
+            raise L.PackError(f"updates: pack entry {p.get('id')}: soon is a real UTC time such as 2027-01-01T00:00:00Z")
+        if "cover" in p:
+            L._fields(p["cover"], {"sha256": str, "size": int}, {}, f"{p.get('id')}.cover")
+            if not L.HEX64.match(p["cover"]["sha256"]) or not 1 <= p["cover"]["size"] <= L.MAX_COVER:
+                raise L.PackError(f"updates: pack entry {p.get('id')}: its picture is at most {L.MAX_COVER // 1024} KB")
         if "core" in p and (p["core"] is not True or p["kind"] == "event"):
             raise L.PackError(f"updates: pack entry {p.get('id')}: core is true or left out, never on a calendar")
         if (not L.CID.match(p["id"]) or p["id"] in ids or not 1 <= p["v"] <= 9999 or not L.TS.match(p["ts"])
@@ -119,6 +126,12 @@ def check_pack_on_disk(p, base_cols, base_q, E=None):
         if len(b) != f["size"] or L.sha256(b) != f["sha256"]:
             raise L.PackError(f"{p['base']}{f['p']}: size or SHA-256 differs from the list")
         blobs[f["p"]] = b
+    if "cover" in p:
+        name = L.cover_file(p["id"], p["cover"]["sha256"])
+        b = ((E or P.IS).PUB / name).read_bytes()
+        if len(b) != p["cover"]["size"] or L.sha256(b) != p["cover"]["sha256"]:
+            raise L.PackError(f"{name}: size or SHA-256 differs from the list")
+        L.check_cover(b)
     pk = json.loads(blobs["pack.json"].decode("utf-8"))
     L.validate_pack(pk, base_cols, base_q, warn=False)
     if (pk["pack"], pk["v"], pk["ts"], L.pack_count(pk)) != (p["id"], p["v"], p["ts"], p["n"]):
@@ -139,6 +152,12 @@ def check_pack_on_disk(p, base_cols, base_q, E=None):
         elif n.endswith(".jpg"):
             L.check_jpeg(b)
     return pk
+
+
+def listed_files(m):
+    """Every file a list names, as a path beside it: the packs' files and the packs' own pictures."""
+    return ([p["base"] + f["p"] for p in m["packs"] for f in p["files"]]
+            + [L.cover_file(p["id"], p["cover"]["sha256"]) for p in m["packs"] if "cover" in p])
 
 
 def pack_fingerprint(p):

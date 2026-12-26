@@ -12,3 +12,5 @@ a{color:var(--acc)}
 .lang{margin-bottom:24px}
 .short{font-size:18px;font-weight:600}
 hr{border:0;border-top:1px solid var(--line);margin:40px 0}
+.lic{color:var(--mut)}
+.legal{color:var(--mut);font-size:14px}

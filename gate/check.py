@@ -173,9 +173,9 @@ def main():
             shutil.rmtree(out)
         out.mkdir(parents=True)
         names = ["updates.json"] + (["keys.json"] if (content / "keys.json").exists() else [])
-        names += [p["base"] + f["p"] for p in m["packs"] for f in p["files"]]
+        names += V.listed_files(m)
         if m_en is not None:                    # the English list and its packs, one folder down
-            names += ["en/updates.json"] + ["en/" + p["base"] + f["p"] for p in m_en["packs"] for f in p["files"]]
+            names += ["en/updates.json"] + ["en/" + n for n in V.listed_files(m_en)]
         for n in names:
             (out / n).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(content / n, out / n)
