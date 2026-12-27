@@ -1,5 +1,10 @@
 [
  {"id":"4221d513-1784-485d","intro":1,"bg":30,"bgf":"lundi","name":"Kynning","en":"Intro","d":"Fjórar léttar gátur til að byrja með","ed":"Four easy puzzles to start with"},
+ {"id":"f7d3633b-7873-5fdb","series":"learn","no":1,"name":"Fólk og fjölskylda","en":"People and family","d":"Fyrir byrjendur: að kynnast og tala um fjölskylduna","ed":"For beginners: meeting people and talking about family","bg":30,"bgf":"namfolk"},
+ {"id":"9a0be655-3a81-51b7","series":"learn","no":2,"name":"Matur og innkaup","en":"Food and shopping","d":"Fyrir byrjendur: að borða, panta og versla","ed":"For beginners: eating, ordering and shopping","bg":30,"bgf":"nammatur"},
+ {"id":"3d4de0ab-269d-515a","series":"learn","no":3,"name":"Tími og staðir","en":"Time and places","d":"Fyrir byrjendur: klukkan, dagarnir og að rata","ed":"For beginners: telling time, the days and finding your way","bg":30,"bgf":"namstadir"},
+ {"id":"78b060ba-cafb-52ff","series":"learn","no":4,"name":"Vinna og heilsa","en":"Work and health","d":"Fyrir byrjendur: störf, vaktir og hvernig þér líður","ed":"For beginners: jobs, shifts and how you feel","bg":30,"bgf":"namvinna"},
+ {"id":"8e2f2b9a-6aa7-56c3","series":"learn","no":5,"name":"Frítími og tungumál","en":"Free time and language","d":"Fyrir byrjendur: veðrið, áhugamálin og að læra íslensku","ed":"For beginners: the weather, hobbies and learning Icelandic","bg":30,"bgf":"namfritimi"},
  {"id":"3c8043f1-1684-49ad","sk":"mal","name":"Málshættir","en":"Proverbs","d":"Gamlir íslenskir málshættir","ed":"Old Icelandic proverbs","bg":30},
  {"id":"733881fc-b4e1-432d","sk":"ord","name":"Daglegt mál","en":"Everyday Icelandic","d":"Setningar og orðatiltæki","ed":"Phrases and idioms","bg":30},
  {"id":"0b0dc8bc-0ebf-4285","sk":"forn","name":"Fornrit","en":"Eddas and sagas","d":"Hávamál, Njála, Laxdæla","ed":"Hávamál, Njála, Laxdæla","bg":30},

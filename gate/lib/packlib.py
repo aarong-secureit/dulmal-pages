@@ -55,7 +55,7 @@ MAX_KEYS = 2          # content keys in the set at one time
 MAX_SIGS = 3          # signatures on one chain entry
 
 COL_REQ = {"id": str, "name": str, "en": str, "d": str, "ed": str, "beta": bool}
-COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool, "adv": dict}
+COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool, "adv": dict, "series": str, "no": int}
 Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
 Q_OPT = {"fx": bool, "lad": bool, "on": str, "hol": dict}
 # The day a calendar's puzzle belongs to: the forms the app's src/holiday.js reads (README, "Holidays")
@@ -279,6 +279,9 @@ def validate_pack(p, base_cols, base_q, warn=True):
             raise PackError(f"cols[{i}].id")
         if "ev" in c and (not EV.match(c["ev"]) or c["beta"]):
             raise PackError(f"cols[{i}].ev")
+        if ("series" in c or "no" in c) and (not re.fullmatch(r"[a-z]{2,20}", c.get("series", "")) or not 1 <= c.get("no", 0) <= 999
+                                             or c["beta"] or "ev" in c or "adv" in c):
+            raise PackError(f"cols[{i}].series, .no: a key of 2..20 letters a-z and a number 1..999, both or neither; not an event, an adventure or beta")
         if "bg" in c and not BG_LO <= c["bg"] <= BG_HI:
             raise PackError(f"cols[{i}].bg: backdrop strength {BG_LO}..{BG_HI} (per cent)")
         if "pic" in c and c["pic"] is not True:
