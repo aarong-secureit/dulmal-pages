@@ -12,7 +12,8 @@ import hashlib, json, re, sys
 from pathlib import Path
 
 TYPES = {".html", ".css", ".txt", ".svg", ".png", ".ico"}
-RESERVED = {"keys.json", "updates.json", "app.json", "release.json", "site.json", "packs", "content", "en"}
+RESERVED = {"keys.json", "updates.json", "app.json", "release.json", "site.json", "lines.json", "packs", "covers", "content", "en"}
+LINE = re.compile(r"^v\d")            # a folder of a version being made (gate/lines.py)
 PLACEHOLDER = re.compile(rb"__[A-Z][A-Z0-9_]*__")
 
 
@@ -37,7 +38,7 @@ def pages(site):
             refuse(f"{rel}: not a plain file")
         if p.suffix.lower() not in TYPES:
             refuse(f"{rel}: type {p.suffix or '(none)'} is not one of {', '.join(sorted(TYPES))}")
-        if rel.split("/")[0] in RESERVED or any(s.startswith(".") for s in rel.split("/")):
+        if rel.split("/")[0] in RESERVED or LINE.match(rel) or any(s.startswith(".") for s in rel.split("/")):
             refuse(f"{rel}: a name the content or the gate uses, or a hidden file")
         data = p.read_bytes()
         m = PLACEHOLDER.search(data)
