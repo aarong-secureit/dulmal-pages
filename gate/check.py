@@ -25,6 +25,10 @@ A commit with no en/updates.json, on a site that has none, is handled exactly as
 app.json (the newest version in each store, and the collections of each pack; maintainer/sign_app.py) is one file for both
 editions. When the commit has it, it must verify with the same keys, with a seq of its own above the live one's (or be the live
 file byte for byte). Once live it is never withdrawn, for the same reason.
+
+packs2.json (version 0.3.0 and later: one list for all languages, packs2/ and covers/; maintainer/packs2.py) is judged by the same measure:
+signed with the same keys, its own seq above the live one's (or the live file byte for byte), every pack and picture it names as listed,
+and once live never withdrawn. The older lists stay beside it, for the games that read them.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
@@ -105,8 +109,9 @@ def main():
         import packlib as L
         import paths as P
         import verify as V
+        import packs2 as N
 
-        live = {n: read_live(o.live, n) for n in ("keys.json", "updates.json", "release.json", "en/updates.json", "app.json")}
+        live = {n: read_live(o.live, n) for n in ("keys.json", "updates.json", "release.json", "en/updates.json", "app.json", "packs2.json")}
         if live["release.json"] is None and not o.first:
             print("the live site has no release.json: for the very first publish run with --first")
             return 2
@@ -180,6 +185,18 @@ def main():
                 print(f"app.json: seq {a['seq']}, stores {json.dumps(a['stores'])}")
             elif live["app.json"] is not None:
                 refuse("app.json is live but not in this commit: it is never withdrawn, or its seq could start again")
+            m2 = None
+            if (content / "packs2.json").exists():
+                raw = (content / "packs2.json").read_bytes()
+                m2 = N.Reader(c).accept(json.loads(raw), now)
+                if live["packs2.json"] is not None and raw != live["packs2.json"]:
+                    old_seq = json.loads(L.b64d(json.loads(live["packs2.json"])["payload"]))["seq"]
+                    if m2["seq"] <= old_seq:
+                        refuse(f"packs2.json seq {m2['seq']} is not higher than the live {old_seq}")
+                N.check_files(m2, content)
+                print(f"packs2.json: seq {m2['seq']}, {len(m2['packs'])} packs")
+            elif live["packs2.json"] is not None:
+                refuse("packs2.json is live but not in this commit: a list is never withdrawn, or its seq could start again")
         except (L.PackError, ValueError, KeyError, TypeError, OSError) as e:
             refuse(str(e))
 
@@ -193,11 +210,14 @@ def main():
             names.append("app.json")
         if m_en is not None:                    # the English list and its packs, one folder down
             names += ["en/updates.json"] + ["en/" + n for n in V.listed_files(m_en)]
+        if m2 is not None:
+            names = list(dict.fromkeys(names + ["packs2.json"] + N.files_of(m2)))     # a picture can be in both an older list and this one
         for n in names:
             (out / n).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(content / n, out / n)
         (out / "release.json").write_text(json.dumps(
             {"format": 1, "commit": o.commit, "seq": m["seq"], **({"en_seq": m_en["seq"]} if m_en is not None else {}),
+             **({"packs2_seq": m2["seq"]} if m2 is not None else {}),
              "keys": len(new_chain), "at": now}) + "\n")
         skipped = sorted(str(p.relative_to(content)) for p in content.rglob("*") if p.is_file())
         skipped = [s for s in skipped if s not in names]
