@@ -72,6 +72,7 @@ def stage(o):
     if not (out / "release.json").exists():
         print("the players' content is not staged: it comes first")
         return 2
+    known = json.loads((out / "release.json").read_text())["commit"]      # let through a moment ago: a new line is judged from there on
     for v, tips in lines.items():
         if not LINE.match(v):
             print(f"{v}: not a line")
@@ -93,7 +94,7 @@ def stage(o):
                 if first and not o.live.startswith("https://"):
                     Path(live).mkdir(parents=True, exist_ok=True)
                 r = subprocess.run([str(gate / "gate.sh"), "--content", o.content, "--branch", v, "--pins", str(pins), "--live", live,
-                                    "--out", str(out / v), "--again", *(["--first"] if first else [])], capture_output=True, text=True)
+                                    "--out", str(out / v), "--again", *(["--first", "--known", known] if first else [])], capture_output=True, text=True)
                 said = (r.stdout + r.stderr).strip()
                 print("\n".join(f"  {l}" for l in said.splitlines()))
                 if tip != content:
