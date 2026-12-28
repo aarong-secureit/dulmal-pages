@@ -1,12 +1,8 @@
 [
- {
-  "id": "a65b3e55-a1c3-4d92",
-  "intro": 1,
-  "bg": 30,
-  "bgf": "lundi",
-  "name": "Kynning",
-  "en": "Intro",
-  "d": "Fjórar léttar gátur til að byrja með",
-  "ed": "Four easy puzzles to start with"
- }
+ {"id":"a65b3e55-a1c3-4d92","intro":1,"bg":30,"bgf":"lundi","name":"Kynning","en":"Intro","d":"Fjórar léttar gátur til að byrja með","ed":"Four easy puzzles to start with"},
+ {"id":"46b36677-9042-5043","series":"learn","no":1,"name":"Fólk og fjölskylda","en":"People and family","d":"Fyrir byrjendur: að kynnast og tala um fjölskylduna","ed":"For beginners: meeting people and talking about family","bg":30,"bgf":"namfolk"},
+ {"id":"f105711b-8d2b-5366","series":"learn","no":2,"name":"Matur og innkaup","en":"Food and shopping","d":"Fyrir byrjendur: að borða, panta og versla","ed":"For beginners: eating, ordering and shopping","bg":30,"bgf":"nammatur"},
+ {"id":"a3b689d3-20c9-5ee5","series":"learn","no":3,"name":"Tími og staðir","en":"Time and places","d":"Fyrir byrjendur: klukkan, dagarnir og að rata","ed":"For beginners: telling time, the days and finding your way","bg":30,"bgf":"namstadir"},
+ {"id":"953102e2-2859-5524","series":"learn","no":4,"name":"Vinna og heilsa","en":"Work and health","d":"Fyrir byrjendur: störf, vaktir og hvernig þér líður","ed":"For beginners: jobs, shifts and how you feel","bg":30,"bgf":"namvinna"},
+ {"id":"a8d30a47-ceae-5ec9","series":"learn","no":5,"name":"Frítími og tungumál","en":"Free time and language","d":"Fyrir byrjendur: veðrið, áhugamálin og að læra ensku","ed":"For beginners: the weather, hobbies and learning English","bg":30,"bgf":"namfritimi"}
 ]
