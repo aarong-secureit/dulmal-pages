@@ -5,7 +5,7 @@ keys, updates.json with the resulting key set, then every listed pack file (size
   python3 -I verify.py --ed en      # one edition only (is: Icelandic, en: English)
 
 Without --ed both editions are checked: the Icelandic list public/content/updates.json, which must be there, and the
-English list public/content/en/updates.json if it is there. Each list is read as a device of its own edition reads it
+English list public/content/en/updates.json if it is there, and app.json if it is there (sign_app.py). Each list is read as a device of its own edition reads it
 (the edition mark "ed" in the signed payload, README.md "Client rules"), so a list sitting at the other edition's
 address fails here.
 
@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import calendar, json, time
+import calendar, json, re, time
 import packlib as L
 import paths as P
 
@@ -113,6 +113,77 @@ def check_manifest(m, ed=None):
     return m
 
 
+APP_STORES = ("android", "ios")
+APP_VERSION = re.compile(r"^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,4})\Z")
+APP_SERIES = re.compile(r"^[a-z]{2,20}\Z")
+MAX_APP_COLS = 1000    # collections of one edition
+MAX_APP_VERS = 200     # versions of one store
+
+
+def ver(v):
+    return tuple(map(int, v.split(".")))
+
+
+def check_app(m):
+    """app.json payload, strict (same as the app's appCheck). One file for both editions and both stores:
+    {"format": 1, "kind": "app", "seq", "issued", "stores": {"android"?: [{"v", "crit"?: true}, …], "ios"?: …},
+     "cols": {"is": [{"id", "name", "en", "d", "ed", "series"?, "no"?, "in": [{"id": pack, "n": puzzles}]}], "en": […]}}"""
+    L._fields(m, {"format": int, "kind": str, "seq": int, "issued": str, "stores": dict, "cols": dict}, {}, "app", limits={})
+    if m["format"] != 1 or m["kind"] != "app" or m["seq"] < 1 or not real_ts(m["issued"]):
+        raise L.PackError("app: format 1, kind app, seq >= 1, issued UTC")
+    L._fields(m["stores"], {}, {s: list for s in APP_STORES}, "app.stores", limits={})
+    for s, l in m["stores"].items():          # every version that store has let out, oldest first
+        if not 1 <= len(l) <= MAX_APP_VERS:
+            raise L.PackError(f"app.stores.{s}: 1 to {MAX_APP_VERS} versions")
+        for x in l:
+            L._fields(x, {"v": str}, {"crit": bool}, f"app.stores.{s}[]", limits={})
+            if not APP_VERSION.match(x["v"]) or x.get("crit", True) is not True:
+                raise L.PackError(f"app.stores.{s}: v is a version such as 0.2.30, crit is true or left out")
+        if any(ver(a["v"]) >= ver(b["v"]) for a, b in zip(l, l[1:])):
+            raise L.PackError(f"app.stores.{s}: oldest first, none twice")
+    L._fields(m["cols"], {"is": list, "en": list}, {}, "app.cols", limits={})
+    for e, cols in m["cols"].items():
+        ids = set()
+        if len(cols) > MAX_APP_COLS:
+            raise L.PackError(f"app.cols.{e}: at most {MAX_APP_COLS}")
+        for c in cols:
+            w = f"app.cols.{e}[]"
+            L._fields(c, {"id": str, "name": str, "en": str, "d": str, "ed": str, "in": list}, {"series": str, "no": int}, w, limits={})
+            if not L.CID.match(c["id"]) or c["id"] in ids or ("series" in c) != ("no" in c):
+                raise L.PackError(f"{w}: {c['id']}")
+            if "no" in c and not (APP_SERIES.match(c["series"]) and 1 <= c["no"] <= 999):
+                raise L.PackError(f"{w}: {c['id']}: series and no")
+            for k, lim in (("name", 40), ("en", 40), ("d", 120), ("ed", 120)):
+                if L.jslen(c[k]) > lim or (k in ("name", "en") and not c[k]):
+                    raise L.PackError(f"{w}: {c['id']}.{k}")
+            packs = set()
+            for p in c["in"]:
+                L._fields(p, {"id": str, "n": int}, {}, f"{w}.in[]", limits={})
+                if not L.CID.match(p["id"]) or p["id"] in packs or not 1 <= p["n"] <= 2000:
+                    raise L.PackError(f"{w}: {c['id']}: in")
+                packs.add(p["id"])
+            if not 1 <= len(packs) <= L.MAX_PACKS:
+                raise L.PackError(f"{w}: {c['id']}: in names its packs")
+            ids.add(c["id"])
+    return m
+
+
+def app_cols(E, m):
+    """The ordinary collections (no calendar, no adventure, none in beta) that the packs of list payload m bring, and how many puzzles of
+    each are in which pack: what app.json tells of edition E. The newest pack decides a collection's name, as in the app."""
+    out = {}
+    for p in sorted((p for p in m["packs"] if p["kind"] == "std"), key=lambda p: p["ts"]):
+        pk = json.loads((E.PUB / p["base"] / "pack.json").read_bytes())
+        for c in pk["cols"]:
+            n = sum(q["c"] == c["id"] for q in pk["q"])
+            if c.get("beta") or "ev" in c or "adv" in c or not n:
+                continue
+            was = out.get(c["id"], {"in": []})
+            out[c["id"]] = {**{k: c[k] for k in ("id", "name", "en", "d", "ed", "series", "no") if k in c},
+                            "in": was["in"] + [{"id": p["id"], "n": n}]}
+    return list(out.values())
+
+
 def check_pack_on_disk(p, base_cols, base_q, E=None):
     """One manifest entry against the files in public/content/<base> (what the app downloads); for the English
     edition (E, a paths.Edition) public/content/en/<base>."""
@@ -177,6 +248,8 @@ class Client:
         self.rseq = app["genesis"]["rseq"]   # seq of the last root set applied
         self.keys = [dict(k) for k in app["genesis"]["keys"]]   # age order, oldest first
         self.useq = 0                 # updates.json seq floor
+        self.aseq = 0                 # app.json's own seq floor
+        self.apay = None
         self.upay = None              # payload of the list at that seq: another list with the same seq is refused
         self.since = ""               # issued time of the last root set: a list issued before it is refused
         self.gissued = app["genesis"].get("issued", "")   # the app's floor (GENESIS_ISSUED): nothing issued before it
@@ -272,6 +345,27 @@ class Client:
             self.recheck = False
         return m
 
+    def accept_app(self, env, now):
+        """app.json: the same envelope, keys and rules as a list, with a seq of its own."""
+        L._fields(env, {"kid": str, "payload": str, "sig": str}, {}, "app.json")
+        cur = {k["kid"]: k["pub"] for k in self.keys}
+        if env["kid"] not in cur:
+            raise L.PackError(f"app.json: {env['kid']} is not in the current key set {self.kids()}")
+        pay = L.b64d(env["payload"])
+        if not L.verify(pay, L.b64d(env["sig"]), cur[env["kid"]]):
+            raise L.PackError("app.json: signature does not verify")
+        m = check_app(json.loads(pay.decode("utf-8")))
+        if m["seq"] < self.aseq:
+            raise L.PackError(f"app: seq {m['seq']} is lower than {self.aseq} (rollback)")
+        if m["seq"] == self.aseq and self.apay is not None and env["payload"] != self.apay:
+            raise L.PackError(f"app: another file with the same seq {m['seq']}")
+        if m["issued"] < max(self.since or "", self.gissued or ""):
+            raise L.PackError(f"app: issued {m['issued']}, before the key set it must follow (replay)")
+        if _epoch(m["issued"]) > _epoch(now) + SKEW:
+            raise L.PackError("app: issued in the future")
+        self.aseq, self.apay = m["seq"], env["payload"]
+        return m
+
     def install(self, pack_id):
         p = next(p for p in self.manifest["packs"] if p["id"] == pack_id)
         self.installed[pack_id] = pack_fingerprint(p)
@@ -296,6 +390,21 @@ def check_edition(E, app, chain, now, show_keys):
     for p in m["packs"]:
         check_pack_on_disk(p, base_cols, base_q, E)
         print(f"  {E.sub}{p['base']}: {p['n']} {'stanzas' if p['kind'] == 'verse' else 'puzzles'} ok")
+    return m
+
+
+def check_appinfo(app, chain, now, lists):
+    """app.json, if there is one, as a device takes it. lists: {edition code: list payload}, to say when it is behind them."""
+    c = Client(app)
+    c.apply_chain(chain, now)
+    env = L.read_json(P.APPINFO)
+    m = c.accept_app(env, now)
+    st = ", ".join(f"{s} {' '.join(x['v'] + ('!' if x.get('crit') else '') for x in l)}" for s, l in m["stores"].items()) or "no store yet"
+    print(f"app.json: seq {m['seq']}, signed by {env['kid']}, {st}; collections {len(m['cols']['is'])} + {len(m['cols']['en'])}")
+    for code, lst in lists.items():
+        if m["cols"][code] != app_cols(P.EDITIONS[code], lst):
+            print(f"note: app.json does not tell of the {code} packs as they are now. Run sign_app.py (the app still works: a pack it does "
+                  "not know is shown under its own name)")
 
 
 def main(a=()):
@@ -310,7 +419,6 @@ def main(a=()):
         app = L.load_app_keys()
         ref = P.ROOT / "src" / "keys.js"          # where the app keeps ROOTS and GENESIS
         if ref.exists():
-            import re
             js = ref.read_text(encoding="utf-8")
             miss = [k["kid"] for k in app["genesis"]["keys"] if k["pub"] not in js]
             rs = re.search(r"const ROOTS=\{([^}]*)\}", js)
@@ -328,11 +436,18 @@ def main(a=()):
     except (L.PackError, OSError, ValueError, KeyError) as e:
         print(f"FAILED: {e}")
         editions, ok = [], False
+    lists = {}
     for i, E in enumerate(editions):              # one edition failing does not hide the other's result
         try:
-            check_edition(E, app, chain, now, i == 0)
+            lists[E.code] = check_edition(E, app, chain, now, i == 0)
         except (L.PackError, OSError, ValueError, KeyError) as e:
             print(f"FAILED{f' ({E.name} edition)' if E.mark else ''}: {e}")
+            ok = False
+    if ok and P.APPINFO.exists():
+        try:
+            check_appinfo(app, chain, now, lists)
+        except (L.PackError, OSError, ValueError, KeyError) as e:
+            print(f"FAILED: {e}")
             ok = False
     print("all checks passed" if ok else "do not publish")
     return 0 if ok else 1

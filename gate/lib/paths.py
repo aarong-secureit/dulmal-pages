@@ -22,6 +22,7 @@ BASE_Q = CONTENT_SRC / "puzzles.json"
 # published content (served beside the app)
 PUB = ROOT / "public" / "content"
 UPDATES = PUB / "updates.json"
+APPINFO = PUB / "app.json"                          # the newest version in each store, and which collections each pack has (sign_app.py)
 KEYCHAIN = PUB / "keys.json"                        # the key chain: add / set entries
 PACKS = PUB / "packs"
 AUDIO = ROOT / "public" / "audio"                   # built-in audio: <puzzle id>.mp3

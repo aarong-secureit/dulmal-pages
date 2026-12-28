@@ -12,7 +12,7 @@ import hashlib, json, re, sys
 from pathlib import Path
 
 TYPES = {".html", ".css", ".txt", ".svg", ".png", ".ico"}
-RESERVED = {"keys.json", "updates.json", "release.json", "site.json", "packs", "content", "en"}
+RESERVED = {"keys.json", "updates.json", "app.json", "release.json", "site.json", "packs", "content", "en"}
 PLACEHOLDER = re.compile(rb"__[A-Z][A-Z0-9_]*__")
 
 

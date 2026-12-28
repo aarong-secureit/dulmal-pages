@@ -21,6 +21,10 @@ en/packs/ must match. It and those files are then staged as well. The Icelandic 
 list passes at the other's address. A bad English list refuses the whole release, the Icelandic part included, and
 an English list that is live is never withdrawn (a commit without it is refused), or its seq could start again.
 A commit with no en/updates.json, on a site that has none, is handled exactly as before there were editions.
+
+app.json (the newest version in each store, and the collections of each pack; maintainer/sign_app.py) is one file for both
+editions. When the commit has it, it must verify with the same keys, with a seq of its own above the live one's (or be the live
+file byte for byte). Once live it is never withdrawn, for the same reason.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, urllib.request
 from pathlib import Path
@@ -102,7 +106,7 @@ def main():
         import paths as P
         import verify as V
 
-        live = {n: read_live(o.live, n) for n in ("keys.json", "updates.json", "release.json", "en/updates.json")}
+        live = {n: read_live(o.live, n) for n in ("keys.json", "updates.json", "release.json", "en/updates.json", "app.json")}
         if live["release.json"] is None and not o.first:
             print("the live site has no release.json: for the very first publish run with --first")
             return 2
@@ -165,6 +169,17 @@ def main():
             elif live["en/updates.json"] is not None:
                 refuse("en/updates.json is live but not in this commit: an edition's list is never withdrawn "
                        "(to take its packs away, publish a list without them)")
+            info = content / "app.json"
+            if info.exists():
+                raw = info.read_bytes()
+                a = c.accept_app(json.loads(raw), now)
+                if live["app.json"] is not None and raw != live["app.json"]:
+                    old_seq = json.loads(L.b64d(json.loads(live["app.json"])["payload"]))["seq"]
+                    if a["seq"] <= old_seq:
+                        refuse(f"app.json seq {a['seq']} is not higher than the live {old_seq}")
+                print(f"app.json: seq {a['seq']}, stores {json.dumps(a['stores'])}")
+            elif live["app.json"] is not None:
+                refuse("app.json is live but not in this commit: it is never withdrawn, or its seq could start again")
         except (L.PackError, ValueError, KeyError, TypeError, OSError) as e:
             refuse(str(e))
 
@@ -174,6 +189,8 @@ def main():
         out.mkdir(parents=True)
         names = ["updates.json"] + (["keys.json"] if (content / "keys.json").exists() else [])
         names += V.listed_files(m)
+        if (content / "app.json").exists():
+            names.append("app.json")
         if m_en is not None:                    # the English list and its packs, one folder down
             names += ["en/updates.json"] + ["en/" + n for n in V.listed_files(m_en)]
         for n in names:
