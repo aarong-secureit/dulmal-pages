@@ -2,7 +2,7 @@
 # The dulmal content gate: decides whether the content repo's release branch may go live, and stages it.
 # GitHub does not decide; this does (the same model as website-docker's deploy-production.sh, verify_release).
 #
-#   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first] [--site DIR]
+#   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first] [--site DIR] [--again]
 #
 #   DIR     a fresh clone of the content repo (origin/<branch> is what would go live)
 #   pins    this repo's pins/: who may release or write (SSH keys), the app's keys and built-in ids (both editions)
@@ -10,6 +10,8 @@
 #   site    this repo's own static pages (privacy policy, support), staged beside the content by gate/site.py.
 #           When only they changed (the content commit is the live one), the live commit is staged again with
 #           them: its commits were checked when it went live, so only check.py runs.
+#   again   stage the live commit again although nothing changed: a deploy replaces the whole site, so what did not
+#           change has to be in it too (gate/lines.py: the versions being made, beside the players' content)
 #
 # A release is accepted only if
 #   1. the branch's newest commit was made by a RELEASER: signed with their SSH key (principal release-<name> in
@@ -24,11 +26,11 @@
 # Exit 0: staged in --out, deploy it. 10: nothing new. 3: refused. 2: usage, or something could not be read.
 set -euo pipefail
 
-CONTENT="" BRANCH="" PINS="" LIVE="" OUT="" FIRST=0 SITE=""
+CONTENT="" BRANCH="" PINS="" LIVE="" OUT="" FIRST=0 SITE="" AGAIN=0
 while (( $# )); do
   case "$1" in
     --content) CONTENT="$2"; shift 2 ;; --branch) BRANCH="$2"; shift 2 ;; --pins) PINS="$2"; shift 2 ;;
-    --live) LIVE="$2"; shift 2 ;; --out) OUT="$2"; shift 2 ;; --first) FIRST=1; shift ;; --site) SITE="$2"; shift 2 ;;
+    --live) LIVE="$2"; shift 2 ;; --out) OUT="$2"; shift 2 ;; --first) FIRST=1; shift ;; --again) AGAIN=1; shift ;; --site) SITE="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -75,7 +77,10 @@ elif (( ! FIRST )); then
 fi
 echo "=== content release: ${FROM:+${FROM:0:7} -> }${TO:0:7} (origin/$BRANCH)"
 RESTAGE=0
-if [[ "$FROM" == "$TO" ]]; then
+if [[ "$FROM" == "$TO" ]] && (( AGAIN )); then
+  echo "content unchanged: staging the live commit ${TO:0:7} again"
+  RESTAGE=1
+elif [[ "$FROM" == "$TO" ]]; then
   [[ -n "$SITE" ]] || { echo "nothing new"; exit 10; }
   want="$(python3 -I "$HERE/site.py" hash "$SITE")" || { rc=$?; echo "$want"; exit "$rc"; }
   if [[ "$LIVE" == https://* ]]; then
