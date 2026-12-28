@@ -2,7 +2,7 @@
 # The dulmal content gate: decides whether the content repo's release branch may go live, and stages it.
 # GitHub does not decide; this does (the same model as website-docker's deploy-production.sh, verify_release).
 #
-#   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first] [--site DIR] [--again]
+#   gate/gate.sh --content DIR --branch release --pins pins --live https://SITE/ --out _site [--first] [--site DIR] [--again] [--known SHA]
 #
 #   DIR     a fresh clone of the content repo (origin/<branch> is what would go live)
 #   pins    this repo's pins/: who may release or write (SSH keys), the app's keys and built-in ids (both editions)
@@ -12,6 +12,8 @@
 #           them: its commits were checked when it went live, so only check.py runs.
 #   again   stage the live commit again although nothing changed: a deploy replaces the whole site, so what did not
 #           change has to be in it too (gate/lines.py: the versions being made, beside the players' content)
+#   known   with --first: a commit whose history is accepted already. A new line starts from the players' release, which this
+#           gate let through: every commit the line has beyond it is checked, its own history is not judged again
 #
 # A release is accepted only if
 #   1. the branch's newest commit was made by a RELEASER: signed with their SSH key (principal release-<name> in
@@ -26,11 +28,11 @@
 # Exit 0: staged in --out, deploy it. 10: nothing new. 3: refused. 2: usage, or something could not be read.
 set -euo pipefail
 
-CONTENT="" BRANCH="" PINS="" LIVE="" OUT="" FIRST=0 SITE="" AGAIN=0
+CONTENT="" BRANCH="" PINS="" LIVE="" OUT="" FIRST=0 SITE="" AGAIN=0 KNOWN=""
 while (( $# )); do
   case "$1" in
     --content) CONTENT="$2"; shift 2 ;; --branch) BRANCH="$2"; shift 2 ;; --pins) PINS="$2"; shift 2 ;;
-    --live) LIVE="$2"; shift 2 ;; --out) OUT="$2"; shift 2 ;; --first) FIRST=1; shift ;; --again) AGAIN=1; shift ;; --site) SITE="$2"; shift 2 ;;
+    --live) LIVE="$2"; shift 2 ;; --out) OUT="$2"; shift 2 ;; --first) FIRST=1; shift ;; --again) AGAIN=1; shift ;; --known) KNOWN="$2"; shift 2 ;; --site) SITE="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -124,6 +126,11 @@ if [[ -n "$FROM" ]]; then
   "${G[@]}" rev-list --first-parent "$TO" | grep -x "$FROM" >/dev/null \
     || { echo "REFUSED: origin/$BRANCH did not move forward from what runs (${FROM:0:7} is not on its first-parent history)"; exit 3; }
   list="$("${G[@]}" rev-list "$FROM..$TO")" || { echo "REFUSED: git rev-list failed"; exit 3; }
+elif [[ -n "$KNOWN" ]]; then
+  [[ "$KNOWN" =~ ^[0-9a-f]{40}$ ]] && "${G[@]}" cat-file -e "$KNOWN^{commit}" 2>/dev/null \
+    || { echo "REFUSED: the players' release ${KNOWN:0:7} is not in the content repo"; exit 3; }
+  list="$("${G[@]}" rev-list "$TO" "^$KNOWN")" || { echo "REFUSED: git rev-list failed"; exit 3; }
+  [[ -n "$list" ]] || list="$TO"   # the line is the players' release itself so far
 else
   list="$("${G[@]}" rev-list "$TO")" || { echo "REFUSED: git rev-list failed"; exit 3; }
 fi
