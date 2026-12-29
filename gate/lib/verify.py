@@ -8,7 +8,7 @@ Without --ed both editions are checked: the Icelandic list public/content/update
 English list public/content/en/updates.json if it is there, and app.json if it is there (sign_app.py). Each list is read as a device of its own edition reads it
 (the edition mark "ed" in the signed payload, README.md "Client rules"), so a list sitting at the other edition's
 address fails here. These two lists are what Build 6 (0.2.31) and before read; packs2.json, of 0.3.0 and later, is checked too
-when it is there (packs2.py).
+when it is there (packs2.py), and so is lang.json, the languages that are downloaded (langs.py).
 
 The Client class is a reference model of the app's rules (README.md "Client rules"), state included: the
 self-test drives it through rotation, gaps, forged entries, root resets and stale devices. It is not the app's code.
@@ -454,6 +454,13 @@ def main(a=()):
         import packs2
         try:
             packs2.check()
+        except (L.PackError, OSError, ValueError, KeyError) as e:
+            print(f"FAILED: {e}")
+            ok = False
+    if ok and not only and (P.PUB / "lang.json").exists():        # the languages that are downloaded (langs.py)
+        import langs
+        try:
+            langs.check()
         except (L.PackError, OSError, ValueError, KeyError) as e:
             print(f"FAILED: {e}")
             ok = False
