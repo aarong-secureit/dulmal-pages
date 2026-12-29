@@ -5,7 +5,7 @@
  {"id":"a65b3e55-a1c3-4d92-addf-83508340d287","c":"a65b3e55-a1c3-4d92","fx":1,"tip":"hold","giv":"GSTWHN","t":"How’s it going?","s":"Greeting","e":"Hvað segirðu gott?"},
  {"id":"46b36677-9042-5043-8315-57267dd15c64","c":"46b36677-9042-5043","t":"– What’s your name? – My name is Anna.","s":"Meeting people","e":"– Hvað heitir þú? – Ég heiti Anna."},
  {"id":"46b36677-9042-5043-834b-a7b562e99fe6","c":"46b36677-9042-5043","t":"– Good morning! – Good morning, come in.","s":"Meeting people","e":"– Góðan daginn! – Góðan dag, komdu inn."},
- {"id":"46b36677-9042-5043-a09e-3d0761f52967","c":"46b36677-9042-5043","t":"– How are you? – Fine, and you?","s":"Meeting people","e":"– Hvað segir þú gott? – Allt fínt, en þú?"},
+ {"id":"46b36677-9042-5043-a09e-3d0761f52967","c":"46b36677-9042-5043","t":"– How are you? – Good, and you?","s":"Meeting people","e":"– Hvað segir þú gott? – Allt fínt, en þú?"},
  {"id":"46b36677-9042-5043-aa2e-eda986f4a73f","c":"46b36677-9042-5043","t":"– Where are you from? – I’m from Poland.","s":"Meeting people","e":"– Hvaðan ert þú? – Ég er frá Póllandi."},
  {"id":"46b36677-9042-5043-a260-a293fa3275ce","c":"46b36677-9042-5043","t":"– Nice to meet you. – Nice to meet you too.","s":"Meeting people","e":"– Gaman að kynnast þér. – Já, sömuleiðis."},
  {"id":"46b36677-9042-5043-a913-b3c45809cf1b","c":"46b36677-9042-5043","t":"– Who’s this? – This is my friend Sara.","s":"Meeting people","e":"– Hver er þetta? – Þetta er Sara, vinkona mín."},
@@ -40,7 +40,7 @@
  {"id":"f105711b-8d2b-5366-9d75-45ba2a80d845","c":"f105711b-8d2b-5366","t":"– Can I help you? – No, thanks, I’m just looking.","s":"At the store","e":"– Get ég aðstoðað? – Nei, takk, ég er bara að skoða."},
  {"id":"f105711b-8d2b-5366-be32-f470b3c49c72","c":"f105711b-8d2b-5366","t":"– Do you have this in red? – No, sorry, only in blue.","s":"At the store","e":"– Áttu þetta í rauðu? – Nei, því miður, bara í bláu."},
  {"id":"f105711b-8d2b-5366-9bcc-6adaac91e43d","c":"f105711b-8d2b-5366","t":"– Are you open on Sundays? – Yes, we’re open until six o’clock.","s":"At the store","e":"– Er opið á sunnudögum? – Já, það er opið til klukkan sex."},
- {"id":"f105711b-8d2b-5366-8e92-abae0178ac52","c":"f105711b-8d2b-5366","t":"– This is too small. Do you have a bigger sweater? – Yes, here’s a bigger one.","s":"At the store","e":"– Þetta er of lítið. Áttu stærri peysu? – Já, hérna er ein stærri."},
+ {"id":"f105711b-8d2b-5366-8e92-abae0178ac52","c":"f105711b-8d2b-5366","t":"– This sweater is too small. Do you have it in a bigger size? – Yes, here’s a bigger one.","s":"At the store","e":"– Þessi peysa er of lítil. Áttu hana stærri? – Já, hérna er ein stærri."},
  {"id":"f105711b-8d2b-5366-8ae7-17f5b360ec89","c":"f105711b-8d2b-5366","t":"I need to go to the store. We need bread, eggs and milk. I’m going to buy ice cream too.","s":"At the store","e":"Ég þarf að fara í búðina. Okkur vantar brauð, egg og mjólk. Ég ætla líka að kaupa ís."},
  {"id":"f105711b-8d2b-5366-bab7-dc7a3dbfb51d","c":"f105711b-8d2b-5366","t":"– Anything else? – No, thanks, that’s all. – Would you like a receipt? – Yes, please.","s":"At the store","e":"– Var það eitthvað fleira? – Nei, takk, þetta er komið. – Viltu kvittun? – Já, takk."},
  {"id":"a3b689d3-20c9-5ee5-a0c9-e41d864d2669","c":"a3b689d3-20c9-5ee5","t":"– What time is it? – It’s eight thirty.","s":"Time and days","e":"– Hvað er klukkan? – Hún er hálf níu."},
@@ -100,7 +100,7 @@
  {"id":"a8d30a47-ceae-5ec9-a762-286fe734ffc6","c":"a8d30a47-ceae-5ec9","t":"– Do you speak Icelandic? – Yes, but let’s speak English instead.","s":"In English, please","e":"– Talar þú íslensku? – Já, en tölum frekar ensku."},
  {"id":"a8d30a47-ceae-5ec9-b67a-fb967e633335","c":"a8d30a47-ceae-5ec9","t":"– How do you spell your name? – I’ll show you.","s":"In English, please","e":"– Hvernig skrifar þú nafnið þitt? – Ég skal sýna þér það."},
  {"id":"a8d30a47-ceae-5ec9-9577-5507371f2af0","c":"a8d30a47-ceae-5ec9","t":"– Sorry, what did you say? – I just said good morning.","s":"In English, please","e":"– Fyrirgefðu, hvað sagðir þú? – Ég sagði bara góðan daginn."},
- {"id":"a8d30a47-ceae-5ec9-9700-5687d22f88ca","c":"a8d30a47-ceae-5ec9","t":"– Is English difficult? – Yes, but it’s fun. – You’re doing great! – Thanks!","s":"In English, please","e":"– Er enska erfið? – Já, en hún er skemmtileg. – Þú ert mjög dugleg! – Takk!"},
+ {"id":"a8d30a47-ceae-5ec9-9700-5687d22f88ca","c":"a8d30a47-ceae-5ec9","t":"– Is English hard? – Yes, but it’s fun. – You’re doing great! – Thanks!","s":"In English, please","e":"– Er enska erfið? – Já, en hún er skemmtileg. – Þú ert mjög dugleg! – Takk!"},
  {"id":"a8d30a47-ceae-5ec9-ae53-d34cb2f47938","c":"a8d30a47-ceae-5ec9","t":"– Can you help me? – Yes, of course. What do you need? – I don’t understand this word.","s":"In English, please","e":"– Getur þú hjálpað mér? – Já, auðvitað. Hvað vantar þig? – Ég skil ekki þetta orð."},
  {"id":"a8d30a47-ceae-5ec9-9879-09bc52213d3f","c":"a8d30a47-ceae-5ec9","t":"I take an English class twice a week. I also speak English at the store and at work.","s":"In English, please","e":"Ég fer á enskunámskeið tvisvar í viku. Ég tala líka ensku í búðinni og í vinnunni."}
 ]
