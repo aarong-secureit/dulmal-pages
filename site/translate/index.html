@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dulmál · Bring your language to the game</title>
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<main class="join">
+<!-- The numbers in data-n and the table are counted from the content: python3 -I maintainer/site_numbers.py write (in the dulmal project). Everything else is written by hand. -->
+<h1>Bring your language to Dulmál</h1>
+<p>Dulmál is a word game: crack the code to reveal quotes and facts. You can help with one part or with all three.</p>
+
+<div class="tabs">
+<input type="radio" name="part" id="t-ui" checked><label for="t-ui">Interface</label>
+<input type="radio" name="part" id="t-co"><label for="t-co">Content</label>
+<input type="radio" name="part" id="t-tr"><label for="t-tr">Translation</label>
+
+<section class="tab" id="p-ui">
+<p>The interface is what the game itself says: buttons, explanations and messages.</p>
+<h2>What it takes</h2>
+<ul>
+<li><b data-n="ui">1,262</b> texts, most of them short: about <b data-n="uiWords">9,100</b> words in all</li>
+<li><b data-n="thanks">10</b> short poems</li>
+<li>No recordings or pictures</li>
+</ul>
+<h2>The steps</h2>
+<ol>
+<li>The texts are translated from English.</li>
+<li>Somebody else reads them over.</li>
+<li>They are tested in the game.</li>
+</ol>
+</section>
+
+<section class="tab" id="p-co">
+<p>The content is the puzzles: everyday sentences, proverbs, facts and lines from old poems. The interface needs to be in your language too.</p>
+<h2>What it takes to start</h2>
+<ul>
+<li>About <b data-n="start">260</b> sentences, each with a translation</li>
+<li>The alphabet</li>
+<li>Up to <b data-n="poems">52</b> short poems</li>
+<li>A recording of each sentence and of each letter’s name</li>
+<li>About <b data-n="pics">8</b> pictures</li>
+</ul>
+<h2>The steps</h2>
+<ol>
+<li>The sentences are written or collected, and translated.</li>
+<li>Two people read them over.</li>
+<li>They are recorded.</li>
+<li>Pictures are chosen.</li>
+<li>It is all tested in the game.</li>
+</ol>
+</section>
+
+<section class="tab" id="p-tr">
+<p>The translations show what a puzzle means, so that people who speak your language can play in one they are learning.</p>
+<h2>What there is to translate</h2>
+<!--tables-->
+<table>
+<thead><tr><th scope="col">Language</th><th scope="col">Needed</th><th scope="col">Optional</th></tr></thead>
+<tbody>
+<tr><th scope="row">Icelandic</th><td>626</td><td>716</td></tr>
+<tr><th scope="row">English</th><td>732</td><td>2,084</td></tr>
+<tr><th scope="row">Snarkian</th><td>543</td><td>0</td></tr>
+</tbody>
+</table>
+<!--/tables-->
+<p>Everybody gets the needed texts. The optional ones are in collections that players can add. There are no recordings or pictures to make.</p>
+<h2>The steps</h2>
+<ol>
+<li>The needed texts are translated first.</li>
+<li>Somebody else reads them over.</li>
+<li>The optional ones can follow, a few at a time.</li>
+</ol>
+</section>
+</div>
+
+<hr>
+
+<h2 id="contact">Would you like to help?</h2>
+<p>Write to me and tell me which language is yours and what you would like to help with: <a href="mailto:help@dulmal.app">help@dulmal.app</a></p>
+</main>
+</body>
+</html>
