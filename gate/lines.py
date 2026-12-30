@@ -16,15 +16,20 @@ branch's pins. It decides for its own folder only.
 
 A line that is refused is left out, and said to be: it can never hold back what players get. The players' content is
 staged first, by gate.sh as always, and a refusal there still stops everything.
+A line that could not be looked at (no network, the site in trouble) is tried TRIES times, and is then left out too, but
+not written into lines.json: so the next run finds that something is still to be done, and takes it. One that was refused
+is written there, since it would only be refused again until its branch moves.
 Exit 0 done (also when a line was refused), 2 usage or something could not be read.
 """
-import argparse, json, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
+import argparse, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LINE = re.compile(r"^v(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,4})\Z")
 SHA = re.compile(r"^[0-9a-f]{40}\Z")
 MOST = 3        # the newest ones: each is a whole set of content, and the site has room for only so much
+TRIES = 3
+WAIT = float(os.environ.get("GATE_WAIT", "10"))      # seconds before the next try
 num = lambda v: tuple(map(int, v[1:].split(".")))
 
 
@@ -67,46 +72,65 @@ def there(live, line):
         raise
 
 
+class Later(Exception):
+    """It could not be told now, and may be another time"""
+
+
+def one(o, v, tips, known):
+    """Stages one line. Returns ("", what to say) or (why it is refused, ""); raises Later"""
+    out, (content, pages) = Path(o.out), tips.split("-")
+    with tempfile.TemporaryDirectory(prefix="dulmal-line-") as t:
+        gate, pins = HERE, Path(o.pins).resolve()
+        if pages != "main":
+            if not released(o.pages, pages, o.pins):
+                return f"the pages repo's branch {v} ({pages[:7]}) is not signed by a releaser", ""
+            a = git(o.pages, "archive", pages, "gate", "pins")
+            if a.returncode or subprocess.run(["tar", "-x", "-C", t], input=a.stdout, capture_output=True).returncode:
+                raise Later(f"the gate of its branch in the pages repo could not be taken out ({a.stderr.decode(errors='replace').strip()[:120]})")
+            gate, pins = Path(t) / "gate", Path(t) / "pins"
+        tip = git(o.content, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{v}^{{commit}}", text=True).stdout.strip()
+        live = o.live.rstrip("/") + "/" + v
+        first = not there(o.live, v)
+        if first and not o.live.startswith("https://"):
+            Path(live).mkdir(parents=True, exist_ok=True)
+        r = subprocess.run([str(gate / "gate.sh"), "--content", o.content, "--branch", v, "--pins", str(pins), "--live", live,
+                            "--out", str(out / v), "--again", *(["--first", "--known", known] if first else [])], capture_output=True, text=True)
+        said = (r.stdout + r.stderr).strip()
+        print("\n".join(f"  {l}" for l in said.splitlines()))
+        if tip != content:
+            raise Later("its branch moved while the gate was looking: the next run takes it")
+        last = (said.splitlines() or ["no reason given"])[-1]
+        if r.returncode == 2:                       # gate.sh: something could not be read
+            raise Later(last)
+        return (last, "") if r.returncode else ("", f"{content[:7]}, {'its own gate' if pages != 'main' else 'the gate of main'}")
+
+
 def stage(o):
     lines, out = json.loads(o.want), Path(o.out)
     if not (out / "release.json").exists():
         print("the players' content is not staged: it comes first")
         return 2
     known = json.loads((out / "release.json").read_text())["commit"]      # let through a moment ago: a new line is judged from there on
+    if bad := [v for v in lines if not LINE.match(v)]:
+        print(f"{bad[0]}: not a line")
+        return 2
+    done = {}
     for v, tips in lines.items():
-        if not LINE.match(v):
-            print(f"{v}: not a line")
-            return 2
-        content, pages = tips.split("-")
-        with tempfile.TemporaryDirectory(prefix="dulmal-line-") as t:
-            gate, pins, why = HERE, Path(o.pins).resolve(), ""
-            if pages != "main":
-                if not released(o.pages, pages, o.pins):
-                    why = f"the pages repo's branch {v} ({pages[:7]}) is not signed by a releaser"
-                else:
-                    a = git(o.pages, "archive", pages, "gate", "pins")
-                    subprocess.run(["tar", "-x", "-C", t], input=a.stdout, check=True)
-                    gate, pins = Path(t) / "gate", Path(t) / "pins"
+        for n in range(1, TRIES + 1):
+            try:
+                why, how = one(o, v, tips, known)
+                done[v] = tips
+            except Exception as e:                  # whatever it is, it is this line's alone
+                why, how = f"{e or type(e).__name__} (not settled: the next run looks again)", ""
             if not why:
-                tip = git(o.content, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{v}^{{commit}}", text=True).stdout.strip()
-                live = o.live.rstrip("/") + "/" + v
-                first = not there(o.live, v)
-                if first and not o.live.startswith("https://"):
-                    Path(live).mkdir(parents=True, exist_ok=True)
-                r = subprocess.run([str(gate / "gate.sh"), "--content", o.content, "--branch", v, "--pins", str(pins), "--live", live,
-                                    "--out", str(out / v), "--again", *(["--first", "--known", known] if first else [])], capture_output=True, text=True)
-                said = (r.stdout + r.stderr).strip()
-                print("\n".join(f"  {l}" for l in said.splitlines()))
-                if tip != content:
-                    why = "its branch moved while the gate was looking: the next run takes it"
-                elif r.returncode:
-                    why = (said.splitlines() or ["no reason given"])[-1]
-            if why:
-                shutil.rmtree(out / v, ignore_errors=True)
+                print(f"line {v}: staged ({how})")
+                break
+            shutil.rmtree(out / v, ignore_errors=True)
+            if v in done or n == TRIES:
                 print(f"::warning::line {v} is left out: {why}")
-            else:
-                print(f"line {v}: staged ({content[:7]}, {'its own gate' if pages != 'main' else 'the gate of main'})")
-    (out / "lines.json").write_text(json.dumps(lines, sort_keys=True) + "\n")
+                break
+            time.sleep(WAIT * n)
+    (out / "lines.json").write_text(json.dumps(done, sort_keys=True) + "\n")
     return 0
 
 

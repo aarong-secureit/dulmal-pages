@@ -157,7 +157,7 @@ def check_list(j, tag, gone=()):
         if kind == "beside" and "to" not in x:
             fail(f"{w}: beside: which language is it for?")
         if pack:
-            if not L.CID.match(x["id"]) or x["id"] in ids or x["id"] in gone or not 1 <= x["n"] <= 2000:
+            if not L.CID.match(x["id"]) or x["id"] in ids or x["id"] in gone or not 1 <= x["n"] <= {"verse": L.VS_MAX, "adv": L.ADV_MAX}.get(kind, 2000):
                 fail(f"{w}: id (none twice, none taken down) or n")
             ids.add(x["id"])
             for k, lim in (("name", 40), ("desc", 160)):
@@ -223,20 +223,35 @@ def check_pack(x, tag, pk, sound, pics):
         fail(f"{w}: its text and the list say different things")
     if tag in BUILT:
         L.validate_pack(as_old(pk), *base_of(tag), warn=False)
-    else:                       # any alphabet; names in several languages
+    else:                       # any alphabet; names in several languages. All that src/packs.js pkCheck asks of such a pack, or devices refuse what was let through here
+        named = lambda o: isinstance(o, dict) and o and all(isinstance(s, str) and 0 < L.jslen(s) <= 400 and L.PLAIN.match(s) for s in o.values())
+        if "vs" in pk:
+            L.validate_verses(pk["vs"])
         for c in pk["cols"]:
             L._fields(c, {"id": str, "name": dict, "desc": dict, "beta": bool}, {"cal": dict, "ev": str, "bg": int, "pic": bool, "adv": dict}, f"{w}: a collection", limits={})
-            if not L.CID.match(c["id"]) or any(not isinstance(s, str) or not s or not L.PLAIN.match(s) for k in ("name", "desc", "cal") for s in c.get(k, {}).values()):
+            if not L.CID.match(c["id"]) or not all(named(c[k]) for k in ("name", "desc", "cal") if k in c):
                 fail(f"{w}: a collection's id or names")
-        cols, seen = {c["id"] for c in pk["cols"]}, set()
+            if "ev" in c and (not L.EV.match(c["ev"]) or c["beta"]) or "bg" in c and not L.BG_LO <= c["bg"] <= L.BG_HI or "pic" in c and c["pic"] is not True:
+                fail(f"{w}: a collection's month, bg ({L.BG_LO} to {L.BG_HI}) or pic (true, or not there)")
+            if "adv" in c and ("ev" in c or c["beta"] or c.get("pic") is not True):
+                fail(f"{w}: an adventure is no calendar and not beta, and has its map (pic)")
+        cols, evs, seen = {c["id"] for c in pk["cols"]}, {c["id"] for c in pk["cols"] if "ev" in c}, set()
+        if len(cols) != len(pk["cols"]):
+            fail(f"{w}: a collection is there twice")
         for q in pk["q"]:
             L._fields(q, {"id": str, "c": str, "t": str, "s": str, "e": str}, {"fx": bool, "lad": bool, "on": str, "hol": dict}, f"{w}: {q.get('id')}", limits={"t": 320, "s": 500, "e": 400})
             if not L.QID.match(q["id"]) or q["id"] in seen or q["c"] not in cols or not q["id"].startswith(q["c"] + "-") or ("on" in q and (not L.ON.match(q["on"]) or q.get("fx"))):
                 fail(f"{w}: {q['id']}: id, collection or day")
+            if ("on" in q or "hol" in q) and q["c"] not in evs or "hol" in q and not named(q["hol"]):
+                fail(f"{w}: {q['id']}: on and hol are for the days of a calendar, and hol is its name")
             seen.add(q["id"])
         for c in pk["cols"]:
             if "ev" in c and sum(q["c"] == c["id"] for q in pk["q"]) != (30 if c["ev"][5:] == "02" else L.calendar.monthrange(2028, int(c["ev"][5:]))[1]):
                 fail(f"{w}: one puzzle for each day (February: 30)")
+            if "adv" in c:
+                if len(pk["cols"]) != 1:
+                    fail(f"{w}: an adventure comes alone")
+                L.validate_adv(c["adv"], c["id"], [q["id"] for q in pk["q"]], f"{w}: adv")
     for kind, k in (("event", "ev"), ("adv", "adv")):
         if (x["kind"] == kind) != any(k in c for c in pk["cols"]):
             fail(f"{w}: kind and {k} disagree")
@@ -250,6 +265,56 @@ def check_pack(x, tag, pk, sound, pics):
             L.check_pic(b, any(c["id"] == n[:-8] and "adv" in c for c in pk["cols"]))
         else:
             L.check_jpeg(b)
+
+
+# What a language file has to look like for the game to read it at all: src/formats.js SHAPE is the very same table, and says what the letters mean (test/langshape.test.js compares the two)
+SHAPE = json.loads("""{
+"interface":{"text!":"o","format":"o","languages":"oo","of":"o","web":"s","name":"s"},
+"translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo"},
+"letters":{"alphabet!":"s","name!":"s","keyboard":"S","vowels":"s","marks":"n","marked":"s","rare":"S","freq":"o","free":"s","silent":"s","alike":"l","order":"s","voice":"s","called":"oo","quotes":"S","wiktionary":"s","pictures":"o"},
+"content":{"puzzles!":{"id!":"s","c!":"s","t!":"s","s":"s","sk":"s","title":"s","url":"s","orig":"s","date":"s"},"collections":{"id!":"s","name!":"so","desc":"so","cal":"so","picture":"s","map":"s","series":"s","adv":"o"},"translated":"s","last":"s","intro":"o","spares":{"id!":"s"},"gentle":"S","shipped":"l"},
+"wordinfo":{"info!":"o"},
+"wordtimes":{"times!":"o"},
+"verses":{"verses!":{"id!":"s","text!":"S","work":"s","by":"s"}}
+}""")
+_o = lambda v: isinstance(v, dict) and all(x is not None for x in v.values())
+IS = {"s": lambda v: isinstance(v, str), "n": lambda v: type(v) in (int, float), "o": _o, "oo": lambda v: isinstance(v, dict) and all(isinstance(x, dict) for x in v.values()),
+      "S": lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v), "l": lambda v: isinstance(v, list), "so": lambda v: isinstance(v, str) or _o(v)}
+
+
+def kind_of(f):
+    """src/formats.js kindOf"""
+    return ("letters" if f.get("alphabet") else "content" if isinstance(f.get("puzzles"), list) else "interface" if f.get("text") else
+            "translations" if any(f.get(k) for k in ("q", "lines", "cols", "poems")) else "wordinfo" if f.get("info") else "wordtimes" if f.get("times") else
+            "verses" if isinstance(f.get("verses"), list) else "translations" if f.get("verses") else "")
+
+
+def misshapen(f, shape):
+    """The first thing in f that is not as it should be, or ''"""
+    if not isinstance(f, dict):
+        return "an entry"
+    for key, what in shape.items():
+        k = key.rstrip("!")
+        v = f.get(k)
+        if v is None:
+            if key != k:
+                return k
+        elif isinstance(what, str):
+            if not IS[what](v):
+                return k
+        elif not isinstance(v, list):
+            return k
+        else:
+            bad = next(((i, w) for i, y in enumerate(v) if (w := misshapen(y, what))), None)
+            if bad:
+                return f"{k}[{bad[0]}]: {bad[1]}"
+    return ""
+
+
+def check_shape(f, w):
+    k = kind_of(f)
+    if not k or misshapen(f, SHAPE[k]):
+        fail(f"{w}: " + (f"{k}: {misshapen(f, SHAPE[k])} is not in its form" if k else "no kind of file the game knows"))
 
 
 def check_unit(x, tag, read):
@@ -289,6 +354,8 @@ def check_unit(x, tag, read):
     must = {"ui": f"{tag}/interface.json", "base": f"{tag}/letters.json", "beside": f"{tag}/content.json"}[x["kind"]]
     if must not in files or any(not n.startswith(tag + "/") for n in files):
         fail(f"{w}: {must} is not in it, or something of another language is")
+    for n, j in files.items():
+        check_shape(j, f"{w}: {n}")
     for n, b in pics.items():
         if not re.match(rf"^{re.escape(tag)}/[a-z0-9-]{{1,40}}\.jpg\Z", n) or b[:3] != b"\xff\xd8\xff" or b[-2:] != b"\xff\xd9":
             fail(f"{w}: {n}: no JPEG picture, or a wrong name")
@@ -721,13 +788,13 @@ def check():
     said_of(m, lists)
     at = SITE / "content" / "v1"
     if not (at / "index.json").exists():
-        print("The sources are good. Nothing is signed yet: units.py sign, then units.py copy")
+        print("The sources are good. " + ("What is signed here is not in the content repository yet: units.py copy" if signed(OUT) else "Nothing is signed yet: units.py sign, then units.py copy"))
         return
     s = reader(now).accept(L.read_json(at / "index.json"), now)
     check_all(s, lambda p: (at / p).read_bytes())
     print(f"content/v1: seq {s['seq']}, {len(s['langs'])} languages, signed and ok")
     if [l["list"] for l in s["langs"]] != [l["list"] for l in m["langs"]] or s.get("gone") != m.get("gone"):
-        print("note: the sources have changed since: units.py sign, then copy")
+        print("note: the content repository has an older one than the sources. " + ("What is signed here is newer: units.py copy" if signed(OUT) and as_it_was(m, lists) else "units.py sign, then copy"))
 
 
 def live_seq():
