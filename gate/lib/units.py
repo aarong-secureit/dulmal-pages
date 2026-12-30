@@ -43,6 +43,8 @@ TAG = r"[a-z0-9]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z0-9]{2,3}|GLOBAL))?"
 ISTAG, UNIT = re.compile(rf"^{TAG}\Z"), re.compile(r"^[A-Za-z0-9-]{1,48}\Z")
 FILEP = re.compile(r"^([a-z0-9-]{2,12})/([A-Za-z0-9-]{1,48})/(text|to-([A-Za-z0-9-]{2,12})|sound-([1-9]\d{0,2})|pics|cover)-([0-9a-f]{16})\.(json|bin|jpg)\Z")
 LISTP = re.compile(r"^([a-z0-9-]{2,12})/list-([0-9a-f]{16})\.json\Z")
+PAGESP = re.compile(r"^pages-([0-9a-f]{16})\.json\Z")          # the Language Manager in every language: one file for all
+MAX_PAGES = 1024 * 1024
 SER = re.compile(r"^(cal-(0[1-9]|1[0-2])-[ab]|adv-[a-z0-9]{2,20})\Z")
 VER = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,5}\Z")
 HEX = re.compile(r"^[0-9a-f]{64}\Z")
@@ -110,7 +112,7 @@ def check_file(f, w, pat, extra=()):
 
 def check_index(m):
     """The payload of index.json, strict."""
-    L._fields(m, {"format": int, "kind": str, "seq": int, "issued": str, "langs": list}, {"gone": list, "kept": list}, "index", limits={})
+    L._fields(m, {"format": int, "kind": str, "seq": int, "issued": str, "langs": list}, {"gone": list, "kept": list, "pages": dict}, "index", limits={})
     if m["format"] != 1 or m["kind"] != "index" or m["seq"] < 1 or not V.real_ts(m["issued"]) or len(m["langs"]) > MAX_LANGS:
         fail(f"index: format 1, kind index, seq >= 1, issued UTC, at most {MAX_LANGS} languages")
     seen = set()
@@ -122,13 +124,15 @@ def check_index(m):
         x = check_file(l["list"], f"index: {l['tag']}", LISTP)
         if x[1] != folder(l["tag"]) or x[2] != l["list"]["sha256"][:16] or l["list"]["size"] > MAX_LIST:
             fail(f"index: {l['tag']}: its list")
+    if "pages" in m and (check_file(m["pages"], "index: pages", PAGESP)[1] != m["pages"]["sha256"][:16] or m["pages"]["size"] > MAX_PAGES):
+        fail("index: pages: its name or its size")
     if "gone" in m and (not m["gone"] or len(m["gone"]) > L.MAX_GONE or len(set(m["gone"])) != len(m["gone"]) or not all(isinstance(x, str) and (L.CID.match(x) or L.QID.match(x)) for x in m["gone"])):
         fail("index: gone: ids of packs, collections and puzzles, none twice")
     for f in m.get("kept", ()):
         if not isinstance(f, dict) or not isinstance(f.get("p"), str):
             fail("index: kept")
-        x = check_file(f, "index: kept", FILEP if "/list-" not in f["p"] else LISTP)
-        if x[6 if x.re is FILEP else 2] != f["sha256"][:16]:
+        x = check_file(f, "index: kept", PAGESP if "/" not in f["p"] else FILEP if "/list-" not in f["p"] else LISTP)
+        if x[{FILEP: 6, LISTP: 2, PAGESP: 1}[x.re]] != f["sha256"][:16]:
             fail(f"index: kept: {f['p']}")
     return m
 
@@ -216,6 +220,11 @@ def base_of(tag):
     return L.base_ids(E) if E else (set(), set())
 
 
+def may_lack(x):
+    """May a pack come without some of its recordings? One that nobody has to have (the maintainer, 2026-12-30): not a calendar, nor one that a language needs. The game asks the same (src/packs.js pkInstall)."""
+    return x["kind"] in ("std", "adv") and "need" not in x
+
+
 def check_pack(x, tag, pk, sound, pics):
     """A pack put together, and its recordings and pictures by name."""
     w = f"{tag} {x['u']}"
@@ -258,6 +267,8 @@ def check_pack(x, tag, pk, sound, pics):
     if (x["kind"] == "verse") != ("vs" in pk) or x["kind"] == "event" and {c.get("ev") for c in pk["cols"]} != {x["ev"]}:
         fail(f"{w}: what it holds is not what the list says")
     names = L.pack_files(pk)[1:]
+    if may_lack(x):                    # not everything there is has been read aloud: the game says so in the button's place (src/listen.js)
+        names = [n for n in names if n in sound or not n.endswith(".mp3")]
     if sorted([*sound, *pics]) != sorted(names):
         fail(f"{w}: recordings and pictures: {sorted(set(names) ^ {*sound, *pics})[:3]}")
     for n, b in pics.items():
@@ -270,7 +281,7 @@ def check_pack(x, tag, pk, sound, pics):
 # What a language file has to look like for the game to read it at all: src/formats.js SHAPE is the very same table, and says what the letters mean (test/langshape.test.js compares the two)
 SHAPE = json.loads("""{
 "interface":{"text!":"o","format":"o","languages":"oo","of":"o","web":"s","name":"s"},
-"translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo"},
+"translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo","none":"s"},
 "letters":{"alphabet!":"s","name!":"s","keyboard":"S","vowels":"s","marks":"n","marked":"s","rare":"S","freq":"o","free":"s","silent":"s","alike":"l","order":"s","voice":"s","called":"oo","quotes":"S","wiktionary":"s","pictures":"o"},
 "content":{"puzzles!":{"id!":"s","c!":"s","t!":"s","s":"s","sk":"s","title":"s","url":"s","orig":"s","date":"s"},"collections":{"id!":"s","name!":"so","desc":"so","cal":"so","picture":"s","map":"s","series":"s","adv":"o"},"translated":"s","last":"s","intro":"o","spares":{"id!":"s"},"gentle":"S","shipped":"l"},
 "wordinfo":{"info!":"o"},
@@ -373,7 +384,7 @@ def road(adv):
 def check_all(m, read):
     """All an index names. Returns {tag: list}."""
     lists, maps, ids = {}, {}, set()
-    for f in [l["list"] for l in m["langs"]] + m.get("kept", []):
+    for f in [l["list"] for l in m["langs"]] + ([m["pages"]] if "pages" in m else []) + m.get("kept", []):
         try:
             b = read(f["p"])
         except (OSError, KeyError):
@@ -389,15 +400,76 @@ def check_all(m, read):
             ids.add(x.get("id") or object())
             if x["kind"] == "adv":
                 maps.setdefault(x["series"], []).append((x["u"], road(pk["cols"][0]["adv"])))
+        shared = l["tag"].split("-")[0] + "-GLOBAL"
+        if l["tag"] == shared or shared not in {x["tag"] for x in m["langs"]}:       # a region has them from the language everybody shares, as the game does (src/trans.js chain)
+            check_poems(l["tag"], j["units"], read)
+    if "pages" in m:
+        check_pages(json.loads(read(m["pages"]["p"]).decode("utf-8")), [l["tag"] for l in m["langs"]])
     for s, l in maps.items():
         if any(r != l[0][1] for _, r in l):
             fail(f"{s}: its maps are not alike in all languages")
     return lists
 
 
+def page_texts():
+    """The texts of the Language Manager and of what it opens (src/locales/pages.json): the game reads the same list."""
+    return L.read_json(P.ROOT / "src/locales/pages.json")
+
+
+def pages_of(uis, says=None):
+    """The Language Manager in every language there is an interface in, for a player who has none of them: {code: {name, text, languages}}. uis: {code: its interface file}.
+    And none: what each language says where a translation into it is missing (trNone of its interface; none in puzzles.json for one that has no interface). says: {code: its puzzles.json}.
+    A language laid over another says what it does not say itself as that one does, and what nobody says is left out: the game has its English."""
+    out = {}
+    for tag, j in uis.items():
+        chain, t = [], tag
+        while t and t in uis and t not in chain:
+            chain.append(t)
+            t = uis[t].get("over")
+        shared = tag.split("-")[0] + "-GLOBAL"
+        chain += [shared] * (shared in uis and shared not in chain)
+        first = lambda f: next((x for t in chain if (x := f(uis[t]))), None)
+        text = {k: x for k in page_texts() if (x := first(lambda j: j.get("text", {}).get(k)))}
+        out[tag] = {"name": j.get("name") or tag, **({"web": j["web"]} if j.get("web") else {}), "languages": first(lambda j: j.get("languages")) or {}, "text": text}
+    none = {t: x["text"]["trNone"] for t, x in out.items() if x["text"].get("trNone")}
+    none.update({t: j["none"] for t, j in (says or {}).items() if t not in none and j.get("none")})
+    return {"format": 1, "kind": "pages", "langs": out, "none": none}
+
+
+def check_pages(j, tags=()):
+    """tags: the languages of the index. Each can be chosen for the translations, so each has to say that there is none, whatever else of it is missing (the maintainer, 2026-12-30)."""
+    L._fields(j, {"format": int, "kind": str, "langs": dict, "none": dict}, {}, "pages", limits={})
+    if j["format"] != 1 or j["kind"] != "pages" or not j["langs"] or not all(ISTAG.match(t) for t in j["langs"]):
+        fail("pages: format 1, kind pages, and languages by their codes")
+    for t, x in j["langs"].items():
+        L._fields(x, {"name": str, "text": dict, "languages": dict}, {"web": str}, f"pages: {t}", limits={})
+        if not 1 <= len(x["name"]) <= 40:
+            fail(f"pages: {t}: its name")
+    for t in tags:
+        shared = t.split("-")[0] + "-GLOBAL"
+        if not isinstance(x := j["none"].get(t) or j["none"].get(shared), str) or not 1 <= len(x.strip()) <= 60:
+            fail(f"{t}: not ready: it does not say \u201cNo translation available\u201d (trNone in interface.json; for a language without an interface, none in puzzles.json)")
+
+
+THANKS = [str(i) for i in range(10)]           # the first ten poems of the orphans (src/content/poems.json): for every language
+
+
+def check_poems(tag, units, read):
+    """A language is not ready without the first ten of the orphans' poems. Others of its own it may have, or not."""
+    have, some = set(), False
+    for x in units:
+        if x["kind"] in ("ui", "base"):
+            some = True
+            text = json.loads(read(next(f["p"] for f in x["files"] if f["k"] == "text")).decode("utf-8"))
+            have |= {k for k, v in text["files"].get(f"{tag}/more.json", {}).get("poems", {}).items() if isinstance(v, str) and len(v.split("\n")) > 1}
+    left = [k for k in THANKS if k not in have]
+    if some and left:
+        fail(f"{tag}: not ready: {len(left)} of the {len(THANKS)} poems from the orphans are not translated (poems {', '.join(str(int(k) + 1) for k in left)})")
+
+
 def files_of(m, lists):
     """Every file under v1 an index and its lists name."""
-    return list(dict.fromkeys(["index.json", *(l["list"]["p"] for l in m["langs"]), *(f["p"] for j in lists.values() for x in j["units"] for f in x["files"]), *(f["p"] for f in m.get("kept", ()))]))
+    return list(dict.fromkeys(["index.json", *(l["list"]["p"] for l in m["langs"]), *([m["pages"]["p"]] if "pages" in m else ()), *(f["p"] for j in lists.values() for x in j["units"] for f in x["files"]), *(f["p"] for f in m.get("kept", ()))]))
 
 
 def packs_of(lists):
@@ -456,13 +528,25 @@ def slug(s):
     return re.sub(r"[^a-z0-9]+", "-", s.lower().replace("’", "")).strip("-")[:40].strip("-")
 
 
+def thanks(c):
+    """The orphans' poems in Icelandic (is) or English (en): the ten in the game, and those added since (content-src/thanks.json: {"<a short name>": {"en": [title, lines], "is": …}}; one language is enough)."""
+    more = P.ROOT / "content-src" / "thanks.json"
+    out = {str(i): "\n".join(p[c]) for i, p in enumerate(L.read_json(P.CONTENT_SRC / "poems.json"))}
+    for k, p in (L.read_json(more) if more.is_file() else {}).items():
+        if not re.match(r"^[a-z][a-z0-9-]{1,39}\Z", k):
+            fail(f"thanks.json: {k!r}: a short name in small letters, digits and hyphens, beginning with a letter")
+        if c in p:
+            out[k] = "\n".join(p[c])
+    return out
+
+
 def built_units(tag):
     """A language that comes with the game: its interface and all that is built in, in the form of lang/, and its packs."""
     c = BUILT[tag]
     src, pub = P.CONTENT_SRC if c == "is" else P.CONTENT_SRC / c, P.ROOT / "public"
     if ABOUT.exists():
         texts, prof = L.read_json(P.ROOT / f"src/locales/{tag}.json"), L.read_json(P.ROOT / f"src/profiles/{c}.json")
-        poems = {str(i): "\n".join(p[c]) for i, p in enumerate(L.read_json(P.CONTENT_SRC / "poems.json"))}
+        poems = thanks(c)
         yield {"u": "ui", "kind": "ui"}, {f"{tag}/interface.json": {"schema": 1, **texts}, f"{tag}/more.json": {**head(tag), "poems": poems}}, [], [], None
         both, pics, cols = lambda a, b: {"is-GLOBAL": a, "en-GLOBAL": b}, {}, []
 
@@ -525,7 +609,7 @@ def lang_units(tag):
         ui = {f"{tag}/interface.json": get("interface.json")}
         t = get("puzzles.json") if has("puzzles.json") else {}
         if t.get("poems"):
-            ui[f"{tag}/more.json"] = {**head(tag), "poems": t["poems"]}          # the shopkeeper's poems are the game's own, not of a language of puzzles
+            ui[f"{tag}/more.json"] = {**head(tag), "poems": t["poems"]}          # the orphans' poems: whoever has the interface can read what one of them says
         yield {"u": "ui", "kind": "ui"}, ui, [], [], None
     if not (has("letters.json") and has("content.json")):
         yield from beside_units(tag)
@@ -541,6 +625,8 @@ def lang_units(tag):
     for n in ("verses", "wordtimes", "wordinfo"):
         if has(f"{n}.json"):
             text[f"{tag}/{n}.json"] = get(f"{n}.json")
+    if has("puzzles.json") and get("puzzles.json").get("poems"):                 # … and with its content too, for the children write in the language being played, whatever the interface is in
+        text[f"{tag}/more.json"] = {**head(tag), "poems": get("puzzles.json")["poems"]}
     sound = [(f"{tag}/letters/{x.name}", x.read_bytes()) for x in sorted((d / "letters").glob("[0-9][0-9].mp3"))]
     for i in [q["id"] for q in qs] + [v["id"] for v in (get("verses.json")["verses"] if has("verses.json") else ())]:
         sound += clip(i, f"{tag}/audio/{i}.mp3")
@@ -647,7 +733,7 @@ def build(seq, now=None):
     last, lists0, read0 = before()
     tags = [t for t in BUILT if ABOUT.exists() or P.EDITIONS[BUILT[t]].CATALOG.exists()]
     tags += sorted(x.name for x in SRC.iterdir() if x.is_dir() and x.name not in BUILT) if SRC.is_dir() else []
-    said, tree, lists, langs = Said(tags), {}, {}, []
+    said, tree, lists, langs, uis = Said(tags), {}, {}, [], {}
 
     def put(tag, u, what, b, end):
         s = L.sha256(b)
@@ -660,6 +746,7 @@ def build(seq, now=None):
             u, was = x["u"], old.get(x["u"])
             text = {**head(tag), **(text if "pack" in text else {"files": json.loads(dump(text))})}
             if u == "ui":
+                uis[tag] = text["files"][f"{tag}/interface.json"]
                 name = text["files"][f"{tag}/interface.json"].get("name", tag)
             own, tos = split_e(text, x.get("to")), []
             for t in dict.fromkeys([*([x["to"]] if "to" in x else []), *tags]):
@@ -688,18 +775,22 @@ def build(seq, now=None):
         f = {"p": f"{folder(tag)}/list-{s[:16]}.json", "sha256": s, "size": len(b)}
         tree[f["p"]] = b
         langs.append({"tag": tag, "name": name, "list": f})
+    b = dump(pages_of(uis, said.t))
+    s = L.sha256(b)
+    pages = {"p": f"pages-{s[:16]}.json", "sha256": s, "size": len(b)}
+    tree[pages["p"]] = b
     for t in tags:                                    # a line that is of no unit: said all the same, with the interface
         if said.left.get(t):
             print(f"note: lang/{t}/puzzles.json has {len(said.left[t])} lines no puzzle has, such as {sorted(said.left[t])[:2]}")
     gone = sorted({x for E in P.EDITIONS.values() if E.GONE.exists() for x in L.read_json(E.GONE)})
     kept = []
     if last:
-        was = [l["list"] for l in last["langs"]] + [{k: f[k] for k in ("p", "sha256", "size")} for j in lists0.values() for x in j["units"] for f in x["files"]]
+        was = [l["list"] for l in last["langs"]] + ([last["pages"]] if "pages" in last else []) + [{k: f[k] for k in ("p", "sha256", "size")} for j in lists0.values() for x in j["units"] for f in x["files"]]
         for f in was:
             if f["p"] not in tree:
                 kept.append(f)
                 tree[f["p"]] = read0(f["p"])
-    m = {"format": 1, "kind": "index", "seq": seq, "issued": now, "langs": langs, **({"gone": gone} if gone else {}), **({"kept": kept} if kept else {})}
+    m = {"format": 1, "kind": "index", "seq": seq, "issued": now, "langs": langs, "pages": pages, **({"gone": gone} if gone else {}), **({"kept": kept} if kept else {})}
     check_index(m)
     check_all(m, tree.__getitem__)                    # nothing is made that the game would not take
     return m, lists, tree
@@ -739,7 +830,8 @@ def said_of(m, lists):
     for l in m["langs"]:
         us = lists[l["tag"]]["units"]
         size = lambda ks: sum(f["size"] for x in us for f in x["files"] if f["k"] in ks) / 1e6
-        print(f"  {l['tag']}: {len(us)} units, {sum(len(x['files']) for x in us)} files: text {size(('text', 'to')):.1f} MB, sound {size(('sound',)):.1f}, pictures {size(('pics', 'cover')):.1f}")
+        lack = [x["u"] for x in us if x["kind"] in PACKS and may_lack(x) and "sound" not in {f["k"] for f in x["files"]}]
+        print(f"  {l['tag']}: {len(us)} units, {sum(len(x['files']) for x in us)} files: text {size(('text', 'to')):.1f} MB, sound {size(('sound',)):.1f}, pictures {size(('pics', 'cover')):.1f}" + (f"; with no recording at all: {', '.join(lack)}" if lack else ""))
 
 
 def here(lists):
@@ -757,8 +849,8 @@ def as_it_was(m, lists):
         j = L.read_json(OUT / "index.json")
         was = json.loads(L.b64d(j["payload"])) if "sig" in j else j
         had = lists_of(was, lambda p: (OUT / p).read_bytes())
-        said = lambda m, l: [[(x["tag"], x["name"]) for x in m["langs"]], m.get("gone"), {t: [{k: v for k, v in x.items() if k != "ts"} for x in y["units"]] for t, y in l.items()}]
-        whole = all((OUT / f["p"]).stat().st_size == f["size"] for y in had.values() for x in y["units"] for f in x["files"])
+        said = lambda m, l: [[(x["tag"], x["name"]) for x in m["langs"]], m.get("gone"), m.get("pages"), {t: [{k: v for k, v in x.items() if k != "ts"} for x in y["units"]] for t, y in l.items()}]
+        whole = all((OUT / f["p"]).stat().st_size == f["size"] for y in had.values() for x in y["units"] for f in x["files"]) and (OUT / was["pages"]["p"]).stat().st_size == was["pages"]["size"]
         return (was, had) if whole and said(was, had) == said(m, lists) else None
     except (OSError, ValueError, KeyError, TypeError, L.PackError):
         return None
@@ -793,7 +885,7 @@ def check():
     s = reader(now).accept(L.read_json(at / "index.json"), now)
     check_all(s, lambda p: (at / p).read_bytes())
     print(f"content/v1: seq {s['seq']}, {len(s['langs'])} languages, signed and ok")
-    if [l["list"] for l in s["langs"]] != [l["list"] for l in m["langs"]] or s.get("gone") != m.get("gone"):
+    if [l["list"] for l in s["langs"]] != [l["list"] for l in m["langs"]] or s.get("gone") != m.get("gone") or s.get("pages") != m.get("pages"):
         print("note: the content repository has an older one than the sources. " + ("What is signed here is newer: units.py copy" if signed(OUT) and as_it_was(m, lists) else "units.py sign, then copy"))
 
 
