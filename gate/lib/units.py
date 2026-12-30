@@ -755,6 +755,8 @@ def build(seq, now=None):
                 j = {**({"own": own} if t == x.get("to") and own else {}), **said.of(t, text)}
                 if t == "en-GLOBAL" and u == "base" and tag == "is-GLOBAL":                    # what the old poems say (it is in the game too)
                     j["verses"] = {**j.get("verses", {}), **L.read_json(P.CONTENT_SRC / "verses-en.json")}
+                if t == "is-GLOBAL" and u == "classic-english-verse":                            # and what the English ones say
+                    j["verses"] = {**j.get("verses", {}), **L.read_json(P.CONTENT_SRC / "en/verses-is.json")}
                 if j:
                     tos.append({**put(tag, u, f"to-{folder(t)}", dump({**head(t), **j}), "json"), "to": t})
             if tag in BUILT and "pack" not in text and VERSION:
