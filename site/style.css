@@ -22,7 +22,7 @@ hr{border:0;border-top:1px solid var(--line);margin:40px 0}
 .tabs>input:checked+label{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 .tabs>input:focus-visible+label{outline:3px solid var(--fg);outline-offset:2px}
 .tab{display:none;flex:0 0 100%;min-width:0}
-#t-ui:checked~#p-ui,#t-co:checked~#p-co,#t-tr:checked~#p-tr{display:block}
+.tabs>input:nth-of-type(1):checked~.tab:nth-of-type(1),.tabs>input:nth-of-type(2):checked~.tab:nth-of-type(2),.tabs>input:nth-of-type(3):checked~.tab:nth-of-type(3){display:block}
 table{width:100%;border-collapse:collapse;margin:14px 0 22px;font-variant-numeric:tabular-nums}
 th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;font-weight:400;vertical-align:top}
 th:first-child{text-align:left;padding-left:0}thead th{color:var(--mut);font-size:14px}
