@@ -922,12 +922,24 @@ def write(tree, to):
             pass
 
 
+def counted(m):
+    """Languages, and the regions that have content of their own: a -GLOBAL, or any other, that only points to another is not counted"""
+    n, r = len({R.lang(l["tag"]) for l in m["langs"]}), len(m["langs"])
+    return f"{n} language{'s' * (n != 1)}, {r} region{'s' * (r != 1)} in all"
+
+
 def said_of(m, lists):
-    for l in m["langs"]:
-        us = lists[l["tag"]]["units"]
+    """A line for each, by language and then region, -GLOBAL last: what it has, or where it points"""
+    here_, refer = {l["tag"] for l in m["langs"]}, m.get("refer", {})
+    for t in sorted(here_ | set(refer), key=lambda t: (R.lang(t), t.endswith("-GLOBAL"), t)):
+        if t not in here_:
+            print(f"  {' -> '.join(way_of(t, refer))}")
+            continue
+        us = lists[t]["units"]
         size = lambda ks: sum(f["size"] for x in us for f in x["files"] if f["k"] in ks) / 1e6
         lack = [x["u"] for x in us if x["kind"] in PACKS and may_lack(x) and "sound" not in {f["k"] for f in x["files"]}]
-        print(f"  {l['tag']}: {len(us)} units, {sum(len(x['files']) for x in us)} files: text {size(('text', 'to')):.1f} MB, sound {size(('sound',)):.1f}, pictures {size(('pics', 'cover')):.1f}" + (f"; with no recording at all: {', '.join(lack)}" if lack else ""))
+        print(f"  {t}: {len(us)} units, {sum(len(x['files']) for x in us)} files: text {size(('text', 'to')):.1f}, sound {size(('sound',)):.1f}, pictures {size(('pics', 'cover')):.1f} MB"
+              + (f"; the rest -> {refer[t]}" if t in refer else "") + (f"; with no recording at all: {', '.join(lack)}" if lack else ""))
 
 
 def here(lists):
@@ -983,7 +995,7 @@ def check():
         return
     s = reader(now).accept(L.read_json(at / "index.json"), now)
     check_all(s, lambda p: (at / p).read_bytes())
-    print(f"content/v2: seq {s['seq']}, {len(s['langs'])} languages, signed and ok")
+    print(f"content/v2: seq {s['seq']}, {counted(s)}, signed and ok")
     if [l["list"] for l in s["langs"]] != [l["list"] for l in m["langs"]] or s.get("gone") != m.get("gone") or s.get("pages") != m.get("pages"):
         print("note: the content repository has an older one than the sources. " + ("What is signed here is newer: units.py copy" if signed(OUT) and as_it_was(m, lists) else "units.py sign, then copy"))
 
@@ -1013,7 +1025,7 @@ def sign(a):
     here(lists)
     write({**tree, "index.json": (json.dumps({"kid": kid, "payload": L.b64(pay), "sig": L.b64(sig)}) + "\n").encode()}, OUT)
     said_of(m, lists)
-    print(f"content/v2: seq {m['seq']}, {len(m['langs'])} languages, signed by {kid}. Next: units.py copy")
+    print(f"content/v2: seq {m['seq']}, {counted(m)}, signed by {kid}. Next: units.py copy")
 
 
 def copy():
