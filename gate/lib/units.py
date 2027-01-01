@@ -280,7 +280,7 @@ def check_pack(x, tag, pk, sound, pics):
 
 # What a language file has to look like for the game to read it at all: src/formats.js SHAPE is the very same table, and says what the letters mean (test/langshape.test.js compares the two)
 SHAPE = json.loads("""{
-"interface":{"text!":"o","format":"o","languages":"oo","of":"o","web":"s","name":"s"},
+"interface":{"text!":"o","fields":"oo","format":"o","languages":"oo","of":"o","web":"s","name":"s"},
 "translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo","none":"s"},
 "letters":{"alphabet!":"s","name!":"s","keyboard":"S","vowels":"s","marks":"n","marked":"s","rare":"S","freq":"o","free":"s","silent":"s","alike":"l","order":"s","voice":"s","called":"oo","quotes":"S","wiktionary":"s","pictures":"o"},
 "content":{"puzzles!":{"id!":"s","c!":"s","t!":"s","s":"s","sk":"s","title":"s","url":"s","orig":"s","date":"s"},"collections":{"id!":"s","name!":"so","desc":"so","cal":"so","picture":"s","map":"s","series":"s","adv":"o"},"translated":"s","last":"s","intro":"o","spares":{"id!":"s"},"gentle":"S","shipped":"l"},
@@ -605,7 +605,7 @@ def lang_units(tag):
     """A language in lang/."""
     d = SRC / tag
     has, get = lambda n: (d / n).is_file(), lambda n: L.read_json(d / n)
-    if has("interface.json"):
+    if has("interface.json") and tag not in BUILT:           # theirs is a link to src/locales, and goes out with them (built_units)
         ui = {f"{tag}/interface.json": get("interface.json")}
         t = get("puzzles.json") if has("puzzles.json") else {}
         if t.get("poems"):
