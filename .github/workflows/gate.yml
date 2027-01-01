@@ -83,8 +83,9 @@ jobs:
           set +e
           gate/gate.sh --content content --branch release --pins pins --live "$SITE_URL" --out _site --site site --again $FIRST
           rc=$?
-          # The versions being made come after, and never hold back what players get: one that is refused is left out
-          if (( rc == 0 )); then python3 -I gate/lines.py stage --content content --pages . --pins pins --live "$SITE_URL" --out _site --want "$LINES"; rc=$?; fi
+          # The versions being made come after, and never hold back what players get: one that is refused is left out, and should all of
+          # them fail (lines.py itself), what players get goes without them, and the next run tries again since lines.json is not there
+          if (( rc == 0 )); then python3 -I gate/lines.py stage --content content --pages . --pins pins --live "$SITE_URL" --out _site --want "$LINES" || { echo "::warning::the versions being made were not staged"; rm -f _site/lines.json; rm -rf _site/v[0-9]*; }; fi
           set -e
           case $rc in
             0)  echo "publish=yes" >> "$GITHUB_OUTPUT" ;;
