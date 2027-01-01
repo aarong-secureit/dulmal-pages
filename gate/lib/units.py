@@ -1,6 +1,7 @@
-"""Content v1 (version 0.3.0 and later): all content of all languages as units, under content/v1/ on the server. Why it is so: docs/superpowers/specs/2026-12-29-content-v1-design.md.
+"""Content v2 (version 0.3.1 and later): all content of all languages as units, under content/v2/ on the server. Why it is so: docs/superpowers/specs/2026-12-29-content-v1-design.md;
+what is new in v2, docs/superpowers/specs/2027-01-01-language-regions-design.md. Content v1 is Build 7's (0.3.0): it lies beside this one as it was signed last, and nothing here makes or changes it.
 
-  python3 -I units.py make              # all of it, as it is now, into public/content/v1/ (not in git: it is made again from the sources). Not signed
+  python3 -I units.py make              # all of it, as it is now, into public/content/v2/ (not in git: it is made again from the sources). Not signed
   python3 -I units.py check             # the rules, on what the sources make now; and the index in the content repository, if there is one
   python3 -I units.py sign [--kid kN] [--offline]    # make, and the signed index.json. Asks for the content key's passphrase
   python3 -I units.py copy              # the signed index and all it names into repos/content (then: save it on the line)
@@ -10,7 +11,7 @@ Where it comes from:
   any other language:    lang/<code>/ (lang/README.md). Its calendars are packs too
   translations:          lang/<code>/puzzles.json, cut up so that each lies beside what it translates
 
-  index.json    {"kid", "payload", "sig"}; the payload: {"format": 1, "kind": "index", "seq", "issued", "langs": [{"tag", "name", "list": FILE}], "gone"?: [ids taken down], "kept"?: [FILE of the index before]}
+  index.json    {"kid", "payload", "sig"}; the payload: {"format": 2, "kind": "index", "seq", "issued", "langs": [{"tag", "name", "list": FILE, "draft"?: [play | ui | tr]}], "refer": {"en-GLOBAL": "en-US"}, "gone"?: [ids taken down], "kept"?: [FILE of the index before]}
   a list        {"format": 1, "kind": "list", "tag", "units": [UNIT]}
   UNIT          {"u": its name and folder, "kind", "v", "ts", "to"?, "files": [{"k": text | to | sound | pics | cover, "to"?: language, + FILE}]}; a pack also "id", "name", "desc", "n", "ev"?, "series"?, "need"?, "soon"?
                 "min"?: the oldest version of the game that can use it
@@ -19,6 +20,7 @@ Where it comes from:
   text of ui, base, beside  {"schema": 1, "tag", "files": {"<code>/<name>.json": as in lang/}}
   to                    {"schema": 1, "tag": the language of the translations, "own"?: {puzzle: "e"}, and as lang/<code>/puzzles.json: "q", "lines", "cols", "verses"}
   .bin                  "DUL1", length of the head (4 bytes, little-endian), the head [[name, size], …] as JSON, the files. Sound of a pack: <puzzle>.mp3; of a base: <code>/audio/<puzzle>.mp3, <code>/letters/NN.mp3
+draft: what it is not whole for yet, so that no player is offered it for that (a tester is). Only until it has been out once: new texts in the game take no language away
 v goes up when anything of a unit but its other translations is otherwise than in the index signed last: by the catalog for a pack of make_pack.py, by itself for the rest.
 The game applies the same rules (src/units.js, src/packs.js pkCheck): keep them in step.
 """
@@ -29,15 +31,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import os, hashlib, json, re, shutil, struct
 import packlib as L
 import paths as P
+import refer as R
 import verify as V
 
 SRC = P.ROOT / "lang"
-OUT = P.PUB / "v1"
+OUT = P.PUB / "v2"
 SITE = P.ROOT / "repos" / "content"
 SERIES = P.ROOT / "maintainer" / "series.json"
 ABOUT = P.CONTENT_SRC / "modules.json"
+REFER = P.CONTENT_SRC / "refer.json"                    # the languages that only point to another, as they are now: for a game that has not seen the signed list yet (src/trans.js)
 HERE = P.CONTENT_SRC / "here.json"                      # which versions of Icelandic and English the app comes with, for the game to compare with the lists (src/files.js)
-BUILT = {"is-GLOBAL": "is", "en-GLOBAL": "en"}          # come with the game (src/builtin.js), and their short names: there, in the catalogs, and in a pack's names
+BUILT = {"is-IS": "is", "en-US": "en"}          # come with the game (src/builtin.js), and their short names: there, in the catalogs, and in a pack's names
 SHORT = lambda t: BUILT.get(t, t)
 TAG = r"[a-z0-9]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z0-9]{2,3}|GLOBAL))?"
 ISTAG, UNIT = re.compile(rf"^{TAG}\Z"), re.compile(r"^[A-Za-z0-9-]{1,48}\Z")
@@ -55,8 +59,9 @@ MB = 1024 * 1024
 MOST = {"text": 3 * MB, "to": 3 * MB, "sound": 8 * MB, "pics": 24 * MB, "cover": L.MAX_COVER}      # bytes of one file
 MAX_UNIT, MAX_UNITS, MAX_LANGS, MAX_LIST = 48 * MB, 1000, 200, 2 * MB
 VERSION = ".".join(json.loads((P.ROOT / "version.json").read_text())["version"].split(".")[:2]) + ".0" if (P.ROOT / "version.json").exists() else ""
+DRAFT = ("play", "ui", "tr")            # the three choices a language can be offered for: its puzzles, its interface, translations into it (src/langman.js)
 EACH, EACH_MB = 50, 4 * MB              # recordings in one bundle, and what they may weigh together
-PAIR = {"is": ("is-GLOBAL", "en-GLOBAL"), "en": ("en-GLOBAL", "is-GLOBAL")}                        # of the two catalogs: the puzzles, and what they come translated into
+PAIR = {"is": ("is-IS", "en-US"), "en": ("en-US", "is-IS")}                        # of the two catalogs: the puzzles, and what they come translated into
 
 
 def fail(why):
@@ -69,6 +74,50 @@ def dump(j):
 
 def folder(tag):
     return tag.replace("-GLOBAL", "").lower()
+
+
+def shared(tag):
+    """The code of a language for everybody: every language has one, whole or a referral (refer.py)"""
+    return R.lang(tag) + "-GLOBAL"
+
+
+def file_of(tag, name):
+    """lang/<tag>/<name>.json as it lies there, or None"""
+    f = SRC / tag / f"{name}.json"
+    return L.read_json(f) if f.is_file() else None
+
+
+def own(tag, name):
+    """The same, if it is the language's own and no referral"""
+    j = file_of(tag, name)
+    return None if R.is_referral(j) else j
+
+
+def referrals():
+    """{language: the one it points to, for what it has not itself}, from every file in lang/ that only points to another. All that a language has of them point to one and the same. That one may point on: each file is followed here to
+    where it is whole, and the signed list has the pointers as they are, for two files of a language can end in two places (GLOBAL > 1s-2S, which has an interface of its own, > 1s-1S, where its puzzles are)"""
+    out = {}
+    for d in sorted(x for x in SRC.iterdir() if x.is_dir()) if SRC.is_dir() else ():
+        for f in sorted(d.glob("*.json")):
+            j = L.read_json(f)
+            if not R.is_referral(j):
+                continue
+            try:
+                R.whole(d.name, lambda t: file_of(t, f.stem))
+            except R.ReferError as e:
+                fail(f"lang/{d.name}/{f.name}: {e}")
+            to = j["refer"]
+            if out.setdefault(d.name, to) != to:
+                fail(f"lang/{d.name}/: its files refer to {out[d.name]} and to {to}: it is to be one")
+    return out
+
+
+def way_of(tag, refer):
+    """A language, the one it points to, the one that points to, …: where to look for what it has not itself (src/trans.js way)"""
+    out = [tag]
+    while (to := (refer or {}).get(out[-1])) and to not in out:
+        out.append(to)
+    return out
 
 
 def cal_series(ev):
@@ -112,18 +161,31 @@ def check_file(f, w, pat, extra=()):
 
 def check_index(m):
     """The payload of index.json, strict."""
-    L._fields(m, {"format": int, "kind": str, "seq": int, "issued": str, "langs": list}, {"gone": list, "kept": list, "pages": dict}, "index", limits={})
-    if m["format"] != 1 or m["kind"] != "index" or m["seq"] < 1 or not V.real_ts(m["issued"]) or len(m["langs"]) > MAX_LANGS:
-        fail(f"index: format 1, kind index, seq >= 1, issued UTC, at most {MAX_LANGS} languages")
+    L._fields(m, {"format": int, "kind": str, "seq": int, "issued": str, "langs": list, "refer": dict}, {"gone": list, "kept": list, "pages": dict}, "index", limits={})
+    if m["format"] != 2 or m["kind"] != "index" or m["seq"] < 1 or not V.real_ts(m["issued"]) or len(m["langs"]) > MAX_LANGS:
+        fail(f"index: format 2, kind index, seq >= 1, issued UTC, at most {MAX_LANGS} languages")
     seen = set()
     for l in m["langs"]:
-        L._fields(l, {"tag": str, "name": str, "list": dict}, {}, "index: a language", limits={})
+        L._fields(l, {"tag": str, "name": str, "list": dict}, {"draft": list}, "index: a language", limits={})
+        if "draft" in l and (not l["draft"] or l["draft"] != [k for k in DRAFT if k in l["draft"]]):
+            fail(f"index: {l['tag']}: draft: some of {DRAFT}, in that order")
         if not ISTAG.match(l["tag"]) or folder(l["tag"]) in seen or not 1 <= len(l["name"]) <= 40:
             fail(f"index: {l['tag']!r} is no code, or is there twice, or has no name")
         seen.add(folder(l["tag"]))
         x = check_file(l["list"], f"index: {l['tag']}", LISTP)
         if x[1] != folder(l["tag"]) or x[2] != l["list"]["sha256"][:16] or l["list"]["size"] > MAX_LIST:
             fail(f"index: {l['tag']}: its list")
+    tags = {l["tag"] for l in m["langs"]}
+    for t, to in m["refer"].items():
+        w = R.wrong_referral({"schema": 1, "tag": t, "refer": to}, t) if ISTAG.match(t) else "no language code"
+        way = [t]
+        while not w and way[-1] in m["refer"] and way[-1] not in way[:-1]:
+            way.append(m["refer"][way[-1]])
+        if w or way[-1] not in tags or way[-1] in way[:-1]:
+            fail(f"index: refer: {t}: {w or ' > '.join(map(str, way)) + ': it ends in nothing that is here, or goes in a circle'}")
+    for t in tags:
+        if shared(t) not in tags and shared(t) not in m["refer"]:
+            fail(f"index: {t}: there is no {shared(t)}. Every language has one, if only to point to another: npm run lang -- refer {shared(t)} {t}")
     if "pages" in m and (check_file(m["pages"], "index: pages", PAGESP)[1] != m["pages"]["sha256"][:16] or m["pages"]["size"] > MAX_PAGES):
         fail("index: pages: its name or its size")
     if "gone" in m and (not m["gone"] or len(m["gone"]) > L.MAX_GONE or len(set(m["gone"])) != len(m["gone"]) or not all(isinstance(x, str) and (L.CID.match(x) or L.QID.match(x)) for x in m["gone"])):
@@ -280,7 +342,7 @@ def check_pack(x, tag, pk, sound, pics):
 
 # What a language file has to look like for the game to read it at all: src/formats.js SHAPE is the very same table, and says what the letters mean (test/langshape.test.js compares the two)
 SHAPE = json.loads("""{
-"interface":{"text!":"o","fields":"oo","format":"o","languages":"oo","of":"o","web":"s","name":"s"},
+"interface":{"text!":"o","fields":"oo","format":"o","languages":"oo","of":"o","web":"s","name":"s","region":"s"},
 "translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo","none":"s"},
 "letters":{"alphabet!":"s","name!":"s","keyboard":"S","vowels":"s","marks":"n","marked":"s","rare":"S","freq":"o","free":"s","silent":"s","alike":"l","order":"s","voice":"s","called":"oo","quotes":"S","wiktionary":"s","pictures":"o"},
 "content":{"puzzles!":{"id!":"s","c!":"s","t!":"s","s":"s","sk":"s","title":"s","url":"s","orig":"s","date":"s"},"collections":{"id!":"s","name!":"so","desc":"so","cal":"so","picture":"s","map":"s","series":"s","adv":"o"},"translated":"s","last":"s","intro":"o","spares":{"id!":"s"},"gentle":"S","shipped":"l"},
@@ -329,7 +391,7 @@ def check_shape(f, w):
 
 
 def check_unit(x, tag, read):
-    """A unit against its files. read(path under v1) gives the bytes. A pack: returns it put together."""
+    """A unit against its files. read(path under v2) gives the bytes. A pack: returns it put together."""
     w, got = f"{tag} {x['u']}", {}
     for f in x["files"]:
         try:
@@ -400,11 +462,10 @@ def check_all(m, read):
             ids.add(x.get("id") or object())
             if x["kind"] == "adv":
                 maps.setdefault(x["series"], []).append((x["u"], road(pk["cols"][0]["adv"])))
-        shared = l["tag"].split("-")[0] + "-GLOBAL"
-        if l["tag"] == shared or shared not in {x["tag"] for x in m["langs"]}:       # a region has them from the language everybody shares, as the game does (src/trans.js chain)
+        if l["tag"] not in m["refer"]:       # one that refers to another for some of its files may have them from there
             check_poems(l["tag"], j["units"], read)
     if "pages" in m:
-        check_pages(json.loads(read(m["pages"]["p"]).decode("utf-8")), [l["tag"] for l in m["langs"]])
+        check_pages(json.loads(read(m["pages"]["p"]).decode("utf-8")), [l["tag"] for l in m["langs"]], m["refer"])
     for s, l in maps.items():
         if any(r != l[0][1] for _, r in l):
             fail(f"{s}: its maps are not alike in all languages")
@@ -416,38 +477,32 @@ def page_texts():
     return L.read_json(P.ROOT / "src/locales/pages.json")
 
 
-def pages_of(uis, says=None):
+def pages_of(uis, says=None, refer=None):
     """The Language Manager in every language there is an interface in, for a player who has none of them: {code: {name, text, languages}}. uis: {code: its interface file}.
     And none: what each language says where a translation into it is missing (trNone of its interface; none in puzzles.json for one that has no interface). says: {code: its puzzles.json}.
-    A language laid over another says what it does not say itself as that one does, and what nobody says is left out: the game has its English."""
+    What a language does not say is said by the one it refers to (refer: {code: code}), and what nobody says is left out: the game has its English."""
     out = {}
     for tag, j in uis.items():
-        chain, t = [], tag
-        while t and t in uis and t not in chain:
-            chain.append(t)
-            t = uis[t].get("over")
-        shared = tag.split("-")[0] + "-GLOBAL"
-        chain += [shared] * (shared in uis and shared not in chain)
+        chain = [t for t in way_of(tag, refer) if t in uis]
         first = lambda f: next((x for t in chain if (x := f(uis[t]))), None)
         text = {k: x for k in page_texts() if (x := first(lambda j: j.get("text", {}).get(k)))}
-        out[tag] = {"name": j.get("name") or tag, **({"web": j["web"]} if j.get("web") else {}), "languages": first(lambda j: j.get("languages")) or {}, "text": text}
+        out[tag] = {"name": j.get("name") or tag, **({"web": j["web"]} if j.get("web") else {}), **({"region": j["region"]} if j.get("region") else {}), "languages": first(lambda j: j.get("languages")) or {}, "text": text}
     none = {t: x["text"]["trNone"] for t, x in out.items() if x["text"].get("trNone")}
     none.update({t: j["none"] for t, j in (says or {}).items() if t not in none and j.get("none")})
     return {"format": 1, "kind": "pages", "langs": out, "none": none}
 
 
-def check_pages(j, tags=()):
+def check_pages(j, tags=(), refer=None):
     """tags: the languages of the index. Each can be chosen for the translations, so each has to say that there is none, whatever else of it is missing (the maintainer, 2026-12-30)."""
     L._fields(j, {"format": int, "kind": str, "langs": dict, "none": dict}, {}, "pages", limits={})
     if j["format"] != 1 or j["kind"] != "pages" or not j["langs"] or not all(ISTAG.match(t) for t in j["langs"]):
         fail("pages: format 1, kind pages, and languages by their codes")
     for t, x in j["langs"].items():
-        L._fields(x, {"name": str, "text": dict, "languages": dict}, {"web": str}, f"pages: {t}", limits={})
+        L._fields(x, {"name": str, "text": dict, "languages": dict}, {"web": str, "region": str}, f"pages: {t}", limits={})
         if not 1 <= len(x["name"]) <= 40:
             fail(f"pages: {t}: its name")
     for t in tags:
-        shared = t.split("-")[0] + "-GLOBAL"
-        if not isinstance(x := j["none"].get(t) or j["none"].get(shared), str) or not 1 <= len(x.strip()) <= 60:
+        if not isinstance(x := next((j["none"][y] for y in way_of(t, refer) if j["none"].get(y)), None), str) or not 1 <= len(x.strip()) <= 60:
             fail(f"{t}: not ready: it does not say \u201cNo translation available\u201d (trNone in interface.json; for a language without an interface, none in puzzles.json)")
 
 
@@ -468,13 +523,13 @@ def check_poems(tag, units, read):
 
 
 def files_of(m, lists):
-    """Every file under v1 an index and its lists name."""
+    """Every file under v2 an index and its lists name."""
     return list(dict.fromkeys(["index.json", *(l["list"]["p"] for l in m["langs"]), *([m["pages"]["p"]] if "pages" in m else ()), *(f["p"] for j in lists.values() for x in j["units"] for f in x["files"]), *(f["p"] for f in m.get("kept", ()))]))
 
 
 def packs_of(lists):
     """Every pack of the lists, with its language and its folder (for report.py, repo.py, revoice.py)."""
-    return [{**x, "lang": tag, "base": f"content/v1/{folder(tag)}/{x['u']}/"} for tag, j in lists.items() for x in j["units"] if x["kind"] in PACKS]
+    return [{**x, "lang": tag, "base": f"content/v2/{folder(tag)}/{x['u']}/"} for tag, j in lists.items() for x in j["units"] if x["kind"] in PACKS]
 
 
 def lists_of(m, read):
@@ -548,7 +603,7 @@ def built_units(tag):
         texts, prof = L.read_json(P.ROOT / f"src/locales/{tag}.json"), L.read_json(P.ROOT / f"src/profiles/{c}.json")
         poems = thanks(c)
         yield {"u": "ui", "kind": "ui"}, {f"{tag}/interface.json": {"schema": 1, **texts}, f"{tag}/more.json": {**head(tag), "poems": poems}}, [], [], None
-        both, pics, cols = lambda a, b: {"is-GLOBAL": a, "en-GLOBAL": b}, {}, []
+        both, pics, cols = lambda a, b: {"is-IS": a, "en-US": b}, {}, []
 
         def pic(name, at):
             pics[f"{tag}/{name}"] = (pub / at).read_bytes()
@@ -595,16 +650,16 @@ def built_units(tag):
 
 def beside_units(tag):
     """Puzzles in lang/<code>/content.json that come translated into one language alone, beside the content the language has."""
-    f = SRC / tag / "content.json"
-    if f.is_file() and not (SRC / tag / "letters.json").is_file():
-        c = L.read_json(f)
+    c = own(tag, "content")
+    if c and not own(tag, "letters"):
         yield {"u": "for-" + folder(c["translated"]), "kind": "beside", "to": c["translated"]}, {f"{tag}/content.json": c}, [], [], None
 
 
 def lang_units(tag):
     """A language in lang/."""
     d = SRC / tag
-    has, get = lambda n: (d / n).is_file(), lambda n: L.read_json(d / n)
+    get = lambda n: own(tag, n[:-5])
+    has = lambda n: get(n) is not None
     if has("interface.json") and tag not in BUILT:           # theirs is a link to src/locales, and goes out with them (built_units)
         ui = {f"{tag}/interface.json": get("interface.json")}
         t = get("puzzles.json") if has("puzzles.json") else {}
@@ -615,7 +670,7 @@ def lang_units(tag):
         yield from beside_units(tag)
         return
     c = get("content.json")
-    to = c.get("translated", "en-GLOBAL")
+    to = c.get("translated", "en-US")
     clip = lambda i, n: [(n, (d / "audio" / f"{i}.mp3").read_bytes())] if (d / "audio" / f"{i}.mp3").is_file() else []
     cals = [x for x in c["collections"] if x.get("ev")]
     rest = [x for x in c["collections"] if not x.get("ev")]
@@ -638,7 +693,7 @@ def lang_units(tag):
         h = hashlib.sha256(f"{tag} {s}".encode()).hexdigest()
         pid = f"{h[:8]}-{h[8:12]}-4{h[13:16]}"
         col = {"id": x["id"], "name": codes(x["name"]), "desc": codes(x["desc"]), **({"cal": codes(x["cal"])} if x.get("cal") else {}), "ev": x["ev"], "beta": False, **({"bg": x.get("strength", 30)} if x.get("picture") else {}), **({"pic": True} if x.get("map") else {})}
-        month = {"is": "is-GLOBAL", "en": "en-GLOBAL"}
+        month = {"is": "is-IS", "en": "en-US"}
         name = {k: (L.read_json(P.ROOT / f"src/locales/{t}.json")["format"]["months"][int(x["ev"][5:]) - 1] if (P.ROOT / f"src/locales/{t}.json").exists() else x["name"][t]) for k, t in month.items()}
         name = {k: v[:1].upper() + v[1:] for k, v in name.items()}
         yield ({"u": s, "kind": "event", "id": pid, "to": to, "ev": x["ev"], "series": s, "name": name, "desc": codes(x["desc"]), "n": len(qs)},
@@ -651,7 +706,7 @@ class Said:
     """The translations in lang/<code>/puzzles.json, handed out to the units they are of."""
 
     def __init__(self, tags):
-        self.t = {t: L.read_json(SRC / t / "puzzles.json") for t in tags if (SRC / t / "puzzles.json").is_file()}
+        self.t = {t: j for t in tags if (j := own(t, "puzzles"))}
         self.left = {t: set(x.get("lines", {})) for t, x in self.t.items()}
 
     def of(self, t, text):
@@ -669,6 +724,20 @@ class Said:
         out = {"q": {q["id"]: x["q"][q["id"]] for q in qs if q["id"] in x.get("q", {})}, "lines": lines, "cols": {c["id"]: x["cols"][c["id"]] for c in cols if c["id"] in x.get("cols", {})},
                "verses": {v["id"]: x["verses"][v["id"]] for v in vs if v["id"] in x.get("verses", {})}}
         return {k: v for k, v in out.items() if v}
+
+
+def unfinished(tag, said):
+    """What a language in lang/ is not whole for yet (the maintainer, 2027-01-01: only a whole one is offered to players). ui: every text there is. tr: every puzzle that comes with the game, but those of its own language.
+    play: letters, and the first puzzles, a learner's, the Starting Adventure and a calendar; what more is good to have the content library says (report.py needs)"""
+    leaves = lambda x, p="": [(p, x)] if isinstance(x, str) else [y for k, v in (x.items() if isinstance(x, dict) else enumerate(x)) for y in leaves(v, f"{p}.{k}")]
+    ui, c, q = own(tag, "interface") or {}, own(tag, "content") or {}, said.t.get(tag, {}).get("q", {})
+    have = {p for p, x in leaves(ui.get("text", {})) if x.strip()}
+    en = P.ROOT / "src/locales/en-US.json"
+    cols = c.get("collections", [])
+    bad = {"play": not own(tag, "letters") or not all(any(f(x) for x in cols) for f in (lambda x: x.get("intro"), lambda x: x.get("series") == "learn", lambda x: x.get("series") == "adv-start", lambda x: x.get("ev"))),
+           "ui": not en.exists() or any(x.strip() and p not in have for p, x in leaves(L.read_json(en)["text"])),
+           "tr": any(not q.get(x["id"], {}).get("e") for t, s in BUILT.items() if R.lang(t) != R.lang(tag) for f in [(P.CONTENT_SRC if s == "is" else P.CONTENT_SRC / s) / "puzzles.json"] if f.exists() for x in L.read_json(f))}
+    return [k for k in DRAFT if bad[k]]
 
 
 def split_e(text, to):
@@ -692,14 +761,32 @@ def signed(at):
 
 def before():
     """(the index signed last, its lists, how to read its files), from the content repository, or from here."""
-    for at in (SITE / "content" / "v1", OUT):
+    for at in (SITE / "content" / "v2", OUT):
         m = signed(at)
         if m:
             try:
                 return m, {l["tag"]: json.loads((at / l["list"]["p"]).read_bytes()) for l in m["langs"]}, lambda p, at=at: (at / p).read_bytes()
             except OSError:
                 continue
-    return None, {}, None
+    return from_v1()
+
+
+def from_v1():
+    """Until there is an index of v2: the last of v1, as if it had been under the names of today, so that versions go on from there (a device has those of v1, and would take a lower one for an old one) and recordings stay in the bundles they are in"""
+    at, now_ = SITE / "content" / "v1", {"is-GLOBAL": "is-IS", "en-GLOBAL": "en-US"}
+    m = signed(at)
+    if not m:
+        return None, {}, None
+    try:
+        lists = {now_.get(l["tag"], l["tag"]): json.loads((at / l["list"]["p"]).read_bytes()) for l in m["langs"]}
+    except OSError:
+        return None, {}, None
+    for j in lists.values():
+        for x in j["units"]:
+            for y in (x, *x["files"]):
+                if "to" in y:
+                    y["to"] = now_.get(y["to"], y["to"])
+    return {**m, "format": 1}, lists, lambda p: (at / p).read_bytes()
 
 
 def sounds(items, was, read):
@@ -728,11 +815,13 @@ def sounds(items, was, read):
 
 
 def build(seq, now=None):
-    """(the payload of the index, its lists, {path under v1: bytes}) of what the sources hold."""
+    """(the payload of the index, its lists, {path under v2: bytes}) of what the sources hold."""
     now = now or V.now_ts()
     last, lists0, read0 = before()
     tags = [t for t in BUILT if ABOUT.exists() or P.EDITIONS[BUILT[t]].CATALOG.exists()]
-    tags += sorted(x.name for x in SRC.iterdir() if x.is_dir() and x.name not in BUILT) if SRC.is_dir() else []
+    refer = referrals()
+    own_ = lambda d: any(not R.is_referral(L.read_json(f)) for f in d.glob("*.json"))
+    tags += sorted(x.name for x in SRC.iterdir() if x.is_dir() and x.name not in BUILT and own_(x)) if SRC.is_dir() else []
     said, tree, lists, langs, uis = Said(tags), {}, {}, [], {}
 
     def put(tag, u, what, b, end):
@@ -753,9 +842,9 @@ def build(seq, now=None):
                 if t == tag:
                     continue
                 j = {**({"own": own} if t == x.get("to") and own else {}), **said.of(t, text)}
-                if t == "en-GLOBAL" and u == "base" and tag == "is-GLOBAL":                    # what the old poems say (it is in the game too)
+                if t == "en-US" and u == "base" and tag == "is-IS":                    # what the old poems say (it is in the game too)
                     j["verses"] = {**j.get("verses", {}), **L.read_json(P.CONTENT_SRC / "verses-en.json")}
-                if t == "is-GLOBAL" and u == "classic-english-verse":                            # and what the English ones say
+                if t == "is-IS" and u == "classic-english-verse":                            # and what the English ones say
                     j["verses"] = {**j.get("verses", {}), **L.read_json(P.CONTENT_SRC / "en/verses-is.json")}
                 if j:
                     tos.append({**put(tag, u, f"to-{folder(t)}", dump({**head(t), **j}), "json"), "to": t})
@@ -768,7 +857,7 @@ def build(seq, now=None):
             if "v" not in x:
                 like = was and main(was) == main(y)
                 y = {"u": u, "kind": x["kind"], "v": was["v"] + (not like) if was else 1, "ts": was["ts"] if like else now, **{k: v for k, v in y.items() if k not in ("u", "kind")}}
-            elif was and was["v"] >= x["v"] and main(was) != main(y):
+            elif was and last["format"] == 2 and was["v"] >= x["v"] and main(was) != main(y):
                 fail(f"{tag} {u}: it has changed and its version has not: make_pack.py build")
             units.append(y)
         lists[tag] = {"format": 1, "kind": "list", "tag": tag, "units": units}
@@ -776,8 +865,13 @@ def build(seq, now=None):
         s = L.sha256(b)
         f = {"p": f"{folder(tag)}/list-{s[:16]}.json", "sha256": s, "size": len(b)}
         tree[f["p"]] = b
-        langs.append({"tag": tag, "name": name, "list": f})
-    b = dump(pages_of(uis, said.t))
+        out_ = next((l for l in (last or {"langs": []})["langs"] if l["tag"] == tag), None)          # as it was signed last: what it was offered for then it is offered for now
+        draft = [] if tag in BUILT else [k for k in unfinished(tag, said) if not out_ or k in out_.get("draft", ())]
+        langs.append({"tag": tag, "name": name, "list": f, **({"draft": draft} if draft else {})})
+    for t, j in uis.items():                          # with a second file in a language each is called with its region too: the drop-down says it then
+        if sum(R.lang(x) == R.lang(t) for x in uis) > 1 and not j.get("region"):
+            fail(f"{t}: {R.lang(t)} has more than one file, so interface.json says what this one is called with its region: region")
+    b = dump(pages_of(uis, said.t, refer))
     s = L.sha256(b)
     pages = {"p": f"pages-{s[:16]}.json", "sha256": s, "size": len(b)}
     tree[pages["p"]] = b
@@ -786,13 +880,13 @@ def build(seq, now=None):
             print(f"note: lang/{t}/puzzles.json has {len(said.left[t])} lines no puzzle has, such as {sorted(said.left[t])[:2]}")
     gone = sorted({x for E in P.EDITIONS.values() if E.GONE.exists() for x in L.read_json(E.GONE)})
     kept = []
-    if last:
+    if last and last["format"] == 2:
         was = [l["list"] for l in last["langs"]] + ([last["pages"]] if "pages" in last else []) + [{k: f[k] for k in ("p", "sha256", "size")} for j in lists0.values() for x in j["units"] for f in x["files"]]
         for f in was:
             if f["p"] not in tree:
                 kept.append(f)
                 tree[f["p"]] = read0(f["p"])
-    m = {"format": 1, "kind": "index", "seq": seq, "issued": now, "langs": langs, "pages": pages, **({"gone": gone} if gone else {}), **({"kept": kept} if kept else {})}
+    m = {"format": 2, "kind": "index", "seq": seq, "issued": now, "langs": langs, "refer": refer, "pages": pages, **({"gone": gone} if gone else {}), **({"kept": kept} if kept else {})}
     check_index(m)
     check_all(m, tree.__getitem__)                    # nothing is made that the game would not take
     return m, lists, tree
@@ -843,6 +937,9 @@ def here(lists):
         t = json.dumps(j, indent=1) + "\n"
         if not HERE.exists() or HERE.read_text(encoding="utf-8") != t:
             HERE.write_text(t, encoding="utf-8")
+        t = json.dumps(referrals(), indent=1) + "\n"
+        if not REFER.exists() or REFER.read_text(encoding="utf-8") != t:
+            REFER.write_text(t, encoding="utf-8")
 
 
 def as_it_was(m, lists):
@@ -851,7 +948,7 @@ def as_it_was(m, lists):
         j = L.read_json(OUT / "index.json")
         was = json.loads(L.b64d(j["payload"])) if "sig" in j else j
         had = lists_of(was, lambda p: (OUT / p).read_bytes())
-        said = lambda m, l: [[(x["tag"], x["name"]) for x in m["langs"]], m.get("gone"), m.get("pages"), {t: [{k: v for k, v in x.items() if k != "ts"} for x in y["units"]] for t, y in l.items()}]
+        said = lambda m, l: [[(x["tag"], x["name"]) for x in m["langs"]], m.get("gone"), m.get("refer"), m.get("pages"), {t: [{k: v for k, v in x.items() if k != "ts"} for x in y["units"]] for t, y in l.items()}]
         whole = all((OUT / f["p"]).stat().st_size == f["size"] for y in had.values() for x in y["units"] for f in x["files"]) and (OUT / was["pages"]["p"]).stat().st_size == was["pages"]["size"]
         return (was, had) if whole and said(was, had) == said(m, lists) else None
     except (OSError, ValueError, KeyError, TypeError, L.PackError):
@@ -880,13 +977,13 @@ def check():
     now = V.now_ts()
     m, lists, _ = build(1)
     said_of(m, lists)
-    at = SITE / "content" / "v1"
+    at = SITE / "content" / "v2"
     if not (at / "index.json").exists():
         print("The sources are good. " + ("What is signed here is not in the content repository yet: units.py copy" if signed(OUT) else "Nothing is signed yet: units.py sign, then units.py copy"))
         return
     s = reader(now).accept(L.read_json(at / "index.json"), now)
     check_all(s, lambda p: (at / p).read_bytes())
-    print(f"content/v1: seq {s['seq']}, {len(s['langs'])} languages, signed and ok")
+    print(f"content/v2: seq {s['seq']}, {len(s['langs'])} languages, signed and ok")
     if [l["list"] for l in s["langs"]] != [l["list"] for l in m["langs"]] or s.get("gone") != m.get("gone") or s.get("pages") != m.get("pages"):
         print("note: the content repository has an older one than the sources. " + ("What is signed here is newer: units.py copy" if signed(OUT) and as_it_was(m, lists) else "units.py sign, then copy"))
 
@@ -895,7 +992,7 @@ def live_seq():
     """The seq of the index the line, or the players, get now. 0 where there is none yet."""
     import sign_updates as S
     ch = json.loads((P.ROOT / "version.json").read_text()).get("channel", "") if (P.ROOT / "version.json").exists() else ""
-    E = type("At", (), {"mark": "all", "sub": (ch + "/" if ch else "") + "content/v1/", "name": "content/v1"})()
+    E = type("At", (), {"mark": "all", "sub": (ch + "/" if ch else "") + "content/v2/", "name": "content/v2"})()
     return S.live_seq(E, "index.json") or 0
 
 
@@ -916,23 +1013,23 @@ def sign(a):
     here(lists)
     write({**tree, "index.json": (json.dumps({"kid": kid, "payload": L.b64(pay), "sig": L.b64(sig)}) + "\n").encode()}, OUT)
     said_of(m, lists)
-    print(f"content/v1: seq {m['seq']}, {len(m['langs'])} languages, signed by {kid}. Next: units.py copy")
+    print(f"content/v2: seq {m['seq']}, {len(m['langs'])} languages, signed by {kid}. Next: units.py copy")
 
 
 def copy():
-    """What was signed here into the content repository, under content/v1/. Nothing else there is touched but keys.json."""
+    """What was signed here into the content repository, under content/v2/. Nothing else there is touched but keys.json."""
     now = V.now_ts()
     if not (SITE / ".git").exists():
         fail(f"{SITE.relative_to(P.ROOT)} is not here (repos/README.md)")
     env = L.read_json(OUT / "index.json") if (OUT / "index.json").exists() else {}
     if "sig" not in env:
-        fail("content/v1 is not signed yet: units.py sign")
+        fail("content/v2 is not signed yet: units.py sign")
     m = reader(now).accept(env, now)
     lists = check_all(m, lambda p: (OUT / p).read_bytes())
     names = files_of(m, lists)
-    write({n: (OUT / n).read_bytes() for n in names}, SITE / "content" / "v1")
+    write({n: (OUT / n).read_bytes() for n in names}, SITE / "content" / "v2")
     shutil.copyfile(P.PUB / "keys.json", SITE / "keys.json")
-    print(f"{len(names)} files are in {SITE.relative_to(P.ROOT)}/content/v1. Next: save it on the line")
+    print(f"{len(names)} files are in {SITE.relative_to(P.ROOT)}/content/v2. Next: save it on the line")
 
 
 if __name__ == "__main__":
