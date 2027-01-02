@@ -5,3 +5,7 @@
 # Add a releaser's key (the .pub of the key their git signs with), for example:
 #   release-aaron namespaces="git" ssh-ed25519 AAAA...
 release-aaron namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEqXV+oWzrsBze/IZ7JXnm9kntLKJJRXl2sHP7Qb33Cz Aaron_ID_FromMAC
+# One person may have more than one key: a line for each, named apart.
+# release-aaron-galaara98: Aaron's second key, the signing key of the GitHub account galaara98, which is Aaron's too.
+#   SHA256:d/h0JcuX2QTMAT11Hk1a1kks6atE0vqSnDuLQdE6Bus, pinned 2027-01-02
+release-aaron-galaara98 namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII+zWiTT0XOW26Qf5pTHvX80gGhG2jnjJpyySGj7tukX Aaron_galaara98
