@@ -56,6 +56,15 @@ MAX_SIGS = 3          # signatures on one chain entry
 
 COL_REQ = {"id": str, "name": str, "en": str, "d": str, "ed": str, "beta": bool}
 COL_OPT = {"ev": str, "cal": str, "ecal": str, "bg": int, "pic": bool, "adv": dict, "series": str, "no": int}
+# The region of a collection (the maintainer, 2027-01-02; docs/superpowers/specs/2027-01-02-region-overrides-design.md): "region": "en-AU", the full code of where its content is from, when that is another region of the
+# pack's language than the pack's own. A collection is the smallest thing that has one. It is only a label: content of a language is added to, never laid over, so nothing is chosen or left out by it. Never -GLOBAL.
+# Only in content v2: the rules of content/v1 (validate_pack without lang) refuse it, since the games that read v1 would refuse the pack
+REGIONAL = re.compile(r"^[a-z0-9]{2,3}(?:-[A-Z][a-z]{3})?-[A-Z0-9]{2,3}\Z")
+
+
+def region_ok(r, lang):
+    """Is r the full code of a region of the language of lang (a code, with a region or without)?"""
+    return isinstance(r, str) and bool(REGIONAL.match(r)) and r.split("-")[0] == str(lang).split("-")[0]
 Q_REQ = {"id": str, "c": str, "t": str, "s": str, "e": str}
 Q_OPT = {"fx": bool, "lad": bool, "on": str, "hol": dict}
 # The day a calendar's puzzle belongs to: the forms the app's src/holiday.js reads (README, "Holidays")
@@ -255,9 +264,9 @@ def validate_adv(a, col_id, qids, where):
             raise PackError(f"{where}: {len(ns)} nodes {sorted(ns)} at {d} steps from node 1 (at most {ADV_WIDE})")
 
 
-def validate_pack(p, base_cols, base_q, warn=True):
+def validate_pack(p, base_cols, base_q, warn=True, lang=None):
     """p: parsed pack.json. base_cols/base_q: ids already in the game (built-in content). A verse pack has "vs" and no
-    collections or puzzles; any other pack has no "vs"."""
+    collections or puzzles; any other pack has no "vs". lang: the pack's language, where its collections may say their region (content v2, and a pack as it is built)."""
     _fields(p, {"format": int, "pack": str, "v": int, "ts": str, "cols": list, "q": list}, {"vs": list}, "pack")
     if "vs" in p:
         if p["cols"] or p["q"]:
@@ -274,7 +283,9 @@ def validate_pack(p, base_cols, base_q, warn=True):
         raise PackError("pack id or version")
     cols = {}
     for i, c in enumerate(p["cols"]):
-        _fields(c, COL_REQ, COL_OPT, f"cols[{i}]")
+        _fields(c, COL_REQ, {**COL_OPT, **({"region": str} if lang else {})}, f"cols[{i}]")
+        if "region" in c and not region_ok(c["region"], lang):
+            raise PackError(f"cols[{i}].region: the full code of a region of the pack's own language, as en-AU; never -GLOBAL")
         if not CID.match(c["id"]) or c["id"] in cols:
             raise PackError(f"cols[{i}].id")
         if "ev" in c and (not EV.match(c["ev"]) or c["beta"]):

@@ -11,7 +11,7 @@ Where it comes from:
   any other language:    lang/<code>/ (lang/README.md). Its calendars are packs too
   translations:          lang/<code>/puzzles.json, cut up so that each lies beside what it translates
 
-  index.json    {"kid", "payload", "sig"}; the payload: {"format": 2, "kind": "index", "seq", "issued", "langs": [{"tag", "name", "list": FILE, "draft"?: [play | ui | tr]}], "refer": {"en-GLOBAL": "en-US"}, "gone"?: [ids taken down], "kept"?: [FILE of the index before]}
+  index.json    {"kid", "payload", "sig"}; the payload: {"format": 2, "kind": "index", "seq", "issued", "langs": [{"tag", "name", "list": FILE, "draft"?: [play | ui | tr], "over"?: [ui | tr]}], "refer": {"en-GLOBAL": "en-US"}, "gone"?: [ids taken down], "kept"?: [FILE of the index before]}
   a list        {"format": 1, "kind": "list", "tag", "units": [UNIT]}
   UNIT          {"u": its name and folder, "kind", "v", "ts", "to"?, "files": [{"k": text | to | sound | pics | cover, "to"?: language, + FILE}]}; a pack also "id", "name", "desc", "n", "ev"?, "series"?, "need"?, "soon"?
                 "min"?: the oldest version of the game that can use it
@@ -20,7 +20,8 @@ Where it comes from:
   text of ui, base, beside  {"schema": 1, "tag", "files": {"<code>/<name>.json": as in lang/}}
   to                    {"schema": 1, "tag": the language of the translations, "own"?: {puzzle: "e"}, and as lang/<code>/puzzles.json: "q", "lines", "cols", "verses"}
   .bin                  "DUL1", length of the head (4 bytes, little-endian), the head [[name, size], …] as JSON, the files. Sound of a pack: <puzzle>.mp3; of a base: <code>/audio/<puzzle>.mp3, <code>/letters/NN.mp3
-draft: what it is not whole for yet, so that no player is offered it for that (a tester is). Only until it has been out once: new texts in the game take no language away
+over: what of it holds only what differs from the language's -GLOBAL, over which it lies (refer.py): its interface (ui), its translations (tr). Whoever takes it for that takes the -GLOBAL's too.
+draft: what it is not whole for yet, so that no player is offered it for that (a tester is). For what lies over the -GLOBAL, that is what the -GLOBAL lacks. Only until it has been out once: new texts in the game take no language away
 v goes up when anything of a unit but its other translations is otherwise than in the index signed last: by the catalog for a pack of make_pack.py, by itself for the rest.
 The game applies the same rules (src/units.js, src/packs.js pkCheck): keep them in step.
 """
@@ -91,6 +92,32 @@ def own(tag, name):
     """The same, if it is the language's own and no referral"""
     j = file_of(tag, name)
     return None if R.is_referral(j) else j
+
+
+LIES = (("ui", "interface"), ("tr", "puzzles"))          # what may lie over the -GLOBAL, and the file it is in
+
+
+def over_of(tag):
+    """What of a language lies over its -GLOBAL: some of ui, tr. Refused: a file of another kind that does, and one that is not right by refer.py (over another than its own -GLOBAL, a -GLOBAL that ends in it, …)"""
+    d, out = SRC / tag, []
+    for f in sorted(d.glob("*.json")) if d.is_dir() else ():
+        j = L.read_json(f)
+        if not R.is_over(j):
+            continue
+        k = next((k for k, n in LIES if n == f.stem), None)
+        if not k:
+            fail(f"lang/{tag}/{f.name}: only an interface and translations lie over another (\"over\"): content, letters and recordings are never laid over")
+        try:
+            R.whole(tag, lambda t: file_of(t, f.stem))
+        except R.ReferError as e:
+            fail(f"lang/{tag}/{f.name}: {e}")
+        out.append(k)
+    return [k for k, _ in LIES if k in out]
+
+
+def beneath(tag, name):
+    """(tag, file) of what a language's file lies over: the whole one at the end of its -GLOBAL's way. None when the file does not lie over anything"""
+    return R.beneath(tag, lambda t: file_of(t, name)) if R.is_over(file_of(tag, name)) else None
 
 
 def referrals():
@@ -166,7 +193,9 @@ def check_index(m):
         fail(f"index: format 2, kind index, seq >= 1, issued UTC, at most {MAX_LANGS} languages")
     seen = set()
     for l in m["langs"]:
-        L._fields(l, {"tag": str, "name": str, "list": dict}, {"draft": list}, "index: a language", limits={})
+        L._fields(l, {"tag": str, "name": str, "list": dict}, {"draft": list, "over": list}, "index: a language", limits={})
+        if "over" in l and (not l["over"] or l["over"] != [k for k, _ in LIES if k in l["over"]] or l["tag"] == shared(l["tag"])):
+            fail(f"index: {l['tag']}: over: some of {[k for k, _ in LIES]}, in that order, and never of a -GLOBAL")
         if "draft" in l and (not l["draft"] or l["draft"] != [k for k in DRAFT if k in l["draft"]]):
             fail(f"index: {l['tag']}: draft: some of {DRAFT}, in that order")
         if not ISTAG.match(l["tag"]) or folder(l["tag"]) in seen or not 1 <= len(l["name"]) <= 40:
@@ -293,13 +322,15 @@ def check_pack(x, tag, pk, sound, pics):
     if (pk["pack"], L.pack_count(pk), pk["to"], pk.get("series")) != (x["id"], x["n"], x["to"], x.get("series")):
         fail(f"{w}: its text and the list say different things")
     if tag in BUILT:
-        L.validate_pack(as_old(pk), *base_of(tag), warn=False)
+        L.validate_pack(as_old(pk), *base_of(tag), warn=False, lang=tag)
     else:                       # any alphabet; names in several languages. All that src/packs.js pkCheck asks of such a pack, or devices refuse what was let through here
         named = lambda o: isinstance(o, dict) and o and all(isinstance(s, str) and 0 < L.jslen(s) <= 400 and L.PLAIN.match(s) for s in o.values())
         if "vs" in pk:
             L.validate_verses(pk["vs"])
         for c in pk["cols"]:
-            L._fields(c, {"id": str, "name": dict, "desc": dict, "beta": bool}, {"cal": dict, "ev": str, "bg": int, "pic": bool, "adv": dict}, f"{w}: a collection", limits={})
+            L._fields(c, {"id": str, "name": dict, "desc": dict, "beta": bool}, {"cal": dict, "ev": str, "bg": int, "pic": bool, "adv": dict, "region": str}, f"{w}: a collection", limits={})
+            if "region" in c and not L.region_ok(c["region"], tag):
+                fail(f"{w}: a collection's region is the full code of a region of {tag.split('-')[0]}, as {tag.split('-')[0]}-XX; never -GLOBAL")
             if not L.CID.match(c["id"]) or not all(named(c[k]) for k in ("name", "desc", "cal") if k in c):
                 fail(f"{w}: a collection's id or names")
             if "ev" in c and (not L.EV.match(c["ev"]) or c["beta"]) or "bg" in c and not L.BG_LO <= c["bg"] <= L.BG_HI or "pic" in c and c["pic"] is not True:
@@ -342,10 +373,10 @@ def check_pack(x, tag, pk, sound, pics):
 
 # What a language file has to look like for the game to read it at all: src/formats.js SHAPE is the very same table, and says what the letters mean (test/langshape.test.js compares the two)
 SHAPE = json.loads("""{
-"interface":{"text!":"o","fields":"oo","format":"o","languages":"oo","of":"o","web":"s","name":"s","region":"s"},
-"translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo","none":"s"},
+"interface":{"text!":"o","fields":"oo","format":"o","languages":"oo","of":"o","web":"s","name":"s","region":"s","over":"s","base":"o"},
+"translations":{"q":"oo","lines":"o","cols":"oo","poems":"o","verses":"oo","none":"s","over":"s","base":"o"},
 "letters":{"alphabet!":"s","name!":"s","keyboard":"S","vowels":"s","marks":"n","marked":"s","rare":"S","freq":"o","free":"s","silent":"s","alike":"l","order":"s","voice":"s","called":"oo","quotes":"S","wiktionary":"s","pictures":"o"},
-"content":{"puzzles!":{"id!":"s","c!":"s","t!":"s","s":"s","sk":"s","title":"s","url":"s","orig":"s","date":"s"},"collections":{"id!":"s","name!":"so","desc":"so","cal":"so","picture":"s","map":"s","series":"s","adv":"o"},"translated":"s","last":"s","intro":"o","spares":{"id!":"s"},"gentle":"S","shipped":"l"},
+"content":{"puzzles!":{"id!":"s","c!":"s","t!":"s","s":"s","sk":"s","title":"s","url":"s","orig":"s","date":"s"},"collections":{"id!":"s","name!":"so","desc":"so","cal":"so","picture":"s","map":"s","series":"s","adv":"o","region":"s"},"translated":"s","last":"s","intro":"o","spares":{"id!":"s"},"gentle":"S","shipped":"l"},
 "wordinfo":{"info!":"o"},
 "wordtimes":{"times!":"o"},
 "verses":{"verses!":{"id!":"s","text!":"S","work":"s","by":"s"}}
@@ -357,9 +388,10 @@ IS = {"s": lambda v: isinstance(v, str), "n": lambda v: type(v) in (int, float),
 
 def kind_of(f):
     """src/formats.js kindOf"""
-    return ("letters" if f.get("alphabet") else "content" if isinstance(f.get("puzzles"), list) else "interface" if f.get("text") else
-            "translations" if any(f.get(k) for k in ("q", "lines", "cols", "poems")) else "wordinfo" if f.get("info") else "wordtimes" if f.get("times") else
-            "verses" if isinstance(f.get("verses"), list) else "translations" if f.get("verses") else "")
+    t = lambda k: bool(f.get(k)) or isinstance(f.get(k), (dict, list))   # as JavaScript has it: an empty {} counts, as in a file that lies over its -GLOBAL and differs nowhere yet
+    return ("letters" if t("alphabet") else "content" if isinstance(f.get("puzzles"), list) else "interface" if t("text") else
+            "translations" if any(t(k) for k in ("q", "lines", "cols", "poems")) else "wordinfo" if t("info") else "wordtimes" if t("times") else
+            "verses" if isinstance(f.get("verses"), list) else "translations" if t("verses") else "")
 
 
 def misshapen(f, shape):
@@ -390,8 +422,8 @@ def check_shape(f, w):
         fail(f"{w}: " + (f"{k}: {misshapen(f, SHAPE[k])} is not in its form" if k else "no kind of file the game knows"))
 
 
-def check_unit(x, tag, read):
-    """A unit against its files. read(path under v2) gives the bytes. A pack: returns it put together."""
+def check_unit(x, tag, read, inside=None):
+    """A unit against its files. read(path under v2) gives the bytes. A pack: returns it put together. inside: a dict that is given the files of any other unit, by name."""
     w, got = f"{tag} {x['u']}", {}
     for f in x["files"]:
         try:
@@ -429,6 +461,11 @@ def check_unit(x, tag, read):
         fail(f"{w}: {must} is not in it, or something of another language is")
     for n, j in files.items():
         check_shape(j, f"{w}: {n}")
+        for c in j.get("collections", ()) if kind_of(j) == "content" else ():
+            if "region" in c and not L.region_ok(c["region"], tag):
+                fail(f"{w}: {n}: the region of collection {c['id']} is the full code of a region of {tag.split('-')[0]}; never -GLOBAL")
+    if inside is not None:
+        inside.update(files)
     for n, b in pics.items():
         if not re.match(rf"^{re.escape(tag)}/[a-z0-9-]{{1,40}}\.jpg\Z", n) or b[:3] != b"\xff\xd8\xff" or b[-2:] != b"\xff\xd9":
             fail(f"{w}: {n}: no JPEG picture, or a wrong name")
@@ -445,7 +482,7 @@ def road(adv):
 
 def check_all(m, read):
     """All an index names. Returns {tag: list}."""
-    lists, maps, ids = {}, {}, set()
+    lists, maps, ids, had = {}, {}, set(), {}
     for f in [l["list"] for l in m["langs"]] + ([m["pages"]] if "pages" in m else []) + m.get("kept", []):
         try:
             b = read(f["p"])
@@ -456,13 +493,19 @@ def check_all(m, read):
     for l in m["langs"]:
         j = lists[l["tag"]] = check_list(json.loads(read(l["list"]["p"]).decode("utf-8")), l["tag"], m.get("gone", ()))
         for x in j["units"]:
-            pk = check_unit(x, l["tag"], read)
+            inside = {}
+            pk = check_unit(x, l["tag"], read, inside)
+            for n, f in inside.items():       # content of a language is one, whatever region its files are of (src/found.js): a region adds to it, and never says again what another file of the language has
+                seen = had.setdefault(l["tag"].split("-")[0], {})
+                for y in (f.get("collections", []) + f.get("puzzles", [])) if kind_of(f) == "content" else ():
+                    if seen.setdefault(y["id"], n) != n:
+                        fail(f"{n}: {y['id']} is in {seen[y['id']]} too. A region adds content to its language; it never says again what is there")
             if x.get("id") in ids:
                 fail(f"{x['id']}: a pack of two languages")
             ids.add(x.get("id") or object())
             if x["kind"] == "adv":
                 maps.setdefault(x["series"], []).append((x["u"], road(pk["cols"][0]["adv"])))
-        if l["tag"] not in m["refer"]:       # one that refers to another for some of its files may have them from there
+        if l["tag"] not in m["refer"] and not l.get("over"):       # one that refers to another for some of its files may have them from there, and one that lies over its -GLOBAL has them beneath
             check_poems(l["tag"], j["units"], read)
     if "pages" in m:
         check_pages(json.loads(read(m["pages"]["p"]).decode("utf-8")), [l["tag"] for l in m["langs"]], m["refer"])
@@ -483,12 +526,12 @@ def pages_of(uis, says=None, refer=None):
     What a language does not say is said by the one it refers to (refer: {code: code}), and what nobody says is left out: the game has its English."""
     out = {}
     for tag, j in uis.items():
-        chain = [t for t in way_of(tag, refer) if t in uis]
+        chain = [t for t in ([tag, *way_of(shared(tag), refer)] if R.is_over(j) else way_of(tag, refer)) if t in uis]          # one that lies over its -GLOBAL says the rest as that one does
         first = lambda f: next((x for t in chain if (x := f(uis[t]))), None)
         # A translator's file names each text by its whole way ("lmR.1.0"), the two that come with the game have them inside one another: both are read, and the game reads both
         said_ = lambda j, k: {y: v for y, v in j.get("text", {}).items() if y == k or y.startswith(k + ".")}
         text = {y: v for k in page_texts() for y, v in (first(lambda j: {a: b for a, b in said_(j, k).items() if b}) or {}).items()}
-        out[tag] = {"name": j.get("name") or tag, **({"web": j["web"]} if j.get("web") else {}), **({"region": j["region"]} if j.get("region") else {}), "languages": first(lambda j: j.get("languages")) or {}, "text": text}
+        out[tag] = {"name": first(lambda j: j.get("name")) or tag, **({"web": j["web"]} if j.get("web") else {}), **({"region": j["region"]} if j.get("region") else {}), "languages": first(lambda j: j.get("languages")) or {}, "text": text}
     none = {t: x["text"]["trNone"] for t, x in out.items() if x["text"].get("trNone")}
     none.update({t: j["none"] for t, j in (says or {}).items() if t not in none and j.get("none")})
     return {"format": 1, "kind": "pages", "langs": out, "none": none}
@@ -734,12 +777,18 @@ def unfinished(tag, said):
     leaves = lambda x, p="": [(p, x)] if isinstance(x, str) else [y for k, v in (x.items() if isinstance(x, dict) else enumerate(x)) for y in leaves(v, f"{p}.{k}")]
     ui, c, q = own(tag, "interface") or {}, own(tag, "content") or {}, said.t.get(tag, {}).get("q", {})
     have = {p for p, x in leaves(ui.get("text", {})) if x.strip()}
+    under = {k: beneath(tag, n) for k, n in LIES}          # what lies over its -GLOBAL is whole when that is (one that comes with the game always is)
+    if under["ui"]:
+        have |= {p for p, x in leaves(under["ui"][1].get("text", {})) if x.strip()}
+    if under["tr"]:
+        q = {**under["tr"][1].get("q", {}), **{i: {**under["tr"][1].get("q", {}).get(i, {}), **x} for i, x in q.items()}}
+    built = {k for k, x in under.items() if x and x[0] in BUILT}
     en = P.ROOT / "src/locales/en-US.json"
     cols = c.get("collections", [])
     bad = {"play": not own(tag, "letters") or not all(any(f(x) for x in cols) for f in (lambda x: x.get("intro"), lambda x: x.get("series") == "learn", lambda x: x.get("series") == "adv-start", lambda x: x.get("ev"))),
            "ui": not en.exists() or any(x.strip() and p not in have for p, x in leaves(L.read_json(en)["text"])),
            "tr": any(not q.get(x["id"], {}).get("e") for t, s in BUILT.items() if R.lang(t) != R.lang(tag) for f in [(P.CONTENT_SRC if s == "is" else P.CONTENT_SRC / s) / "puzzles.json"] if f.exists() for x in L.read_json(f))}
-    return [k for k in DRAFT if bad[k]]
+    return [k for k in DRAFT if bad[k] and k not in built]
 
 
 def split_e(text, to):
@@ -869,7 +918,8 @@ def build(seq, now=None):
         tree[f["p"]] = b
         out_ = next((l for l in (last or {"langs": []})["langs"] if l["tag"] == tag), None)          # as it was signed last: what it was offered for then it is offered for now
         draft = [] if tag in BUILT else [k for k in unfinished(tag, said) if not out_ or k in out_.get("draft", ())]
-        langs.append({"tag": tag, "name": name, "list": f, **({"draft": draft} if draft else {})})
+        over = [] if tag in BUILT else over_of(tag)
+        langs.append({"tag": tag, "name": name, "list": f, **({"draft": draft} if draft else {}), **({"over": over} if over else {})})
     for t, j in uis.items():                          # with a second file in a language each is called with its region too: the drop-down says it then
         if sum(R.lang(x) == R.lang(t) for x in uis) > 1 and not j.get("region"):
             fail(f"{t}: {R.lang(t)} has more than one file, so interface.json says what this one is called with its region: region")
