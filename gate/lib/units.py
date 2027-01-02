@@ -485,7 +485,9 @@ def pages_of(uis, says=None, refer=None):
     for tag, j in uis.items():
         chain = [t for t in way_of(tag, refer) if t in uis]
         first = lambda f: next((x for t in chain if (x := f(uis[t]))), None)
-        text = {k: x for k in page_texts() if (x := first(lambda j: j.get("text", {}).get(k)))}
+        # A translator's file names each text by its whole way ("lmR.1.0"), the two that come with the game have them inside one another: both are read, and the game reads both
+        said_ = lambda j, k: {y: v for y, v in j.get("text", {}).items() if y == k or y.startswith(k + ".")}
+        text = {y: v for k in page_texts() for y, v in (first(lambda j: {a: b for a, b in said_(j, k).items() if b}) or {}).items()}
         out[tag] = {"name": j.get("name") or tag, **({"web": j["web"]} if j.get("web") else {}), **({"region": j["region"]} if j.get("region") else {}), "languages": first(lambda j: j.get("languages")) or {}, "text": text}
     none = {t: x["text"]["trNone"] for t, x in out.items() if x["text"].get("trNone")}
     none.update({t: j["none"] for t, j in (says or {}).items() if t not in none and j.get("none")})
